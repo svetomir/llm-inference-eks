@@ -1,0 +1,40 @@
+# Terraform (the .terraform.lock.hcl files are committed)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Credentials and cluster access
+.env
+.env.*
+kubeconfig
+*.kubeconfig
+*.pem
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Raw benchmark output (bench/results.csv is tracked)
+bench/raw/
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/

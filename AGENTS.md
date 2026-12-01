@@ -1,0 +1,68 @@
+# llm-inference-eks
+
+A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Prometheus, OpenCost), tuned for cost per 1M output tokens through measured experiments.
+
+## Status
+
+Weekend 0: repo scaffold, nothing deployed. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| `infra/bootstrap/` | Terraform applied once by hand: state bucket, GitHub OIDC provider, CI role. Kept between sessions. |
+| `infra/cluster/` | Terraform for VPC, EKS, Karpenter and IAM. Destroyed after every session. |
+| `platform/` | ArgoCD app-of-apps and add-ons: Karpenter NodePools, KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. |
+| `serving/` | vLLM deployment values and manifests. |
+| `bench/` | Load-test scripts, prompt sets and `results.csv`. |
+| `docs/` | Write-up, runbook and architecture notes. |
+
+## Commands
+
+```bash
+prek install                                  # once per clone: installs the git hooks
+prek run --all-files                          # fmt, tflint, checkov, gitleaks, yaml checks; required before commits
+terraform -chdir=infra/cluster init
+terraform -chdir=infra/cluster plan           # plan only; applies are the human's (see Rules)
+```
+
+## Rules
+
+### Changes and applies
+
+- The agent proposes, CI plans and checks, the human applies. Never run `terraform apply`, `destroy` or `import`, state-changing `terraform state` commands, or mutating `kubectl`, `helm`, `argocd` or `aws` commands.
+- `.claude/hooks/guard_mutations.py` blocks those commands for Claude Code. It is a seatbelt, not a sandbox: never route around it through scripts, Makefiles or `bash -c`.
+- When a change needs an apply, give the exact command for the human to run and what its plan should show.
+- Cluster state comes from Git through ArgoCD. Fix drift by changing the manifest, never by hand.
+
+### AWS
+
+- Region `us-east-1`, one personal account. The provider pins it with `allowed_account_ids`, read from a gitignored `*.tfvars` file.
+- Tag every resource `project=llm-inference` through the provider's `default_tags`.
+- GPU nodes are the g6 family (NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them unless asked.
+- Spot first with on-demand fallback, once the spot quota is approved.
+
+### Public repo hygiene
+
+This repo will be public.
+
+- No secrets, tokens, kubeconfigs, AWS account IDs or local profile names in Git. The Hugging Face token lives in AWS Secrets Manager.
+- Keep the repo self-contained: no references to other organizations' internal systems.
+
+### Benchmarks
+
+- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64.
+- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Never edit past rows.
+- Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
+
+### Scope
+
+Out of scope unless asked: KServe, a service mesh, multi-GPU serving and fine-tuning. SGLang appears only as a weekend 4 comparison.
+
+## Roadmap
+
+1. Foundation: Terraform VPC and EKS, Karpenter NodePools, GPU drivers, ArgoCD, CI with OIDC and Checkov.
+2. Serve: vLLM on one GPU, weights cached from S3, cold start measured by stage.
+3. Observe: Prometheus and Grafana, DCGM, OpenCost, baseline benchmark.
+4. Optimize: quantization, batching, prefix caching, chunked prefill, spot vs on-demand, KEDA autoscaling, scale to zero, and a spot-loss failure test.
+5. Publish: SLOs and alerts, runbook, results in the README, write-up.
