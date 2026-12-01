@@ -1,0 +1,126 @@
+name: terraform plan
+
+# Plans every stack on pull requests and posts each plan as a comment. CI never applies:
+# its role (infra/bootstrap) is read-only apart from state lock files.
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform-plan.yml"
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: terraform-plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: false # a cancelled plan can leave its state lock behind
+
+env:
+  TERRAFORM_VERSION: 1.15.2
+  AWS_REGION: us-east-1
+
+jobs:
+  plan:
+    name: plan (${{ matrix.stack }})
+    # Pull requests from forks get no OIDC token, so only branches of this repo are planned.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [bootstrap]
+    defaults:
+      run:
+        working-directory: infra/${{ matrix.stack }}
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TF_VAR_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-session-name: gha-plan-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Account ID for allowed_account_ids
+        run: echo "TF_VAR_account_id=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_ENV"
+
+      - name: Init
+        run: >-
+          terraform init
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="region=${{ env.AWS_REGION }}"
+          -backend-config="encrypt=true"
+          -backend-config="use_lockfile=true"
+
+      - name: Validate
+        run: terraform validate -no-color
+
+      # Exit codes with -detailed-exitcode: 0 no changes, 1 error, 2 changes.
+      - name: Plan
+        id: plan
+        run: |
+          set +e
+          terraform plan -no-color -lock-timeout=120s -detailed-exitcode -out=tfplan > plan.log 2>&1
+          code=$?
+          set -e
+          cat plan.log
+          if [ "$code" -eq 1 ]; then cp plan.log plan.txt; else terraform show -no-color tfplan > plan.txt; fi
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Comment plan on the pull request
+        if: always() && steps.plan.outputs.exitcode != ''
+        uses: actions/github-script@v9
+        env:
+          STACK: ${{ matrix.stack }}
+          EXITCODE: ${{ steps.plan.outputs.exitcode }}
+          PLAN_FILE: infra/${{ matrix.stack }}/plan.txt
+        with:
+          script: |
+            const fs = require('fs');
+            const { STACK, EXITCODE, PLAN_FILE } = process.env;
+            const marker = `<!-- terraform-plan:${STACK} -->`;
+            const status = { '0': 'no changes', '2': 'changes', '1': 'plan failed' }[EXITCODE] ?? 'unknown';
+            const max = 60000;
+            let plan = fs.readFileSync(PLAN_FILE, 'utf8');
+            if (plan.length > max) plan = '… (truncated; the full plan is in the job log)\n' + plan.slice(-max);
+            const { owner, repo } = context.repo;
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const body = [
+              marker,
+              `### Terraform plan: \`${STACK}\`, ${status}`,
+              '',
+              '<details><summary>Show plan</summary>',
+              '',
+              '```hcl',
+              plan.trimEnd(),
+              '```',
+              '</details>',
+              '',
+              `Commit ${sha} · [workflow run](${runUrl})`,
+            ].join('\n');
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find((c) => c.user.type === 'Bot' && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+      - name: Fail the job if the plan failed
+        if: steps.plan.outputs.exitcode == '1'
+        run: exit 1

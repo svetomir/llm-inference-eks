@@ -1,0 +1,7 @@
+# Copy to infra/backend.hcl (gitignored) and fill in. Every stack under infra/ shares it;
+# each stack sets only its own state key.
+#   terraform -chdir=infra/<stack> init -backend-config=../backend.hcl
+bucket       = "tfstate-<account-id>-us-east-1"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
