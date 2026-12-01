@@ -1,6 +1,15 @@
 # Plan-only role for CI: reads the account, writes nothing but this project's state lock files.
 # Applies stay with the human, so no role here can change infrastructure.
 
+locals {
+  github_owner     = split("/", var.github_repository)[0]
+  github_repo_name = split("/", var.github_repository)[1]
+
+  # Immutable subject format: repo:OWNER@OWNER_ID/REPO@REPO_ID:<context>,
+  # e.g. repo:svetomir@6276860/llm-inference-eks@1479436726:pull_request
+  github_subject = "repo:${local.github_owner}@${var.github_owner_id}/${local.github_repo_name}@${var.github_repository_id}:*"
+}
+
 data "aws_iam_policy_document" "ci_plan_trust" {
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
@@ -19,7 +28,7 @@ data "aws_iam_policy_document" "ci_plan_trust" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:*"]
+      values   = [local.github_subject]
     }
   }
 }

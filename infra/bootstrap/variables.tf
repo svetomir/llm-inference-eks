@@ -31,6 +31,31 @@ variable "github_repository" {
   default     = "svetomir/llm-inference-eks"
 }
 
+# Repos created after 2026-07-15 get OIDC subjects with immutable numeric IDs, so a recycled
+# owner or repo name can't assume the role. Look them up with:
+#   gh api repos/OWNER/REPO --jq '"owner_id=\(.owner.id) repo_id=\(.id)"'
+variable "github_owner_id" {
+  description = "Numeric ID of the GitHub repository owner."
+  type        = string
+  default     = "6276860"
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_owner_id))
+    error_message = "github_owner_id must be numeric."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Numeric ID of the GitHub repository."
+  type        = string
+  default     = "1479436726"
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id must be numeric."
+  }
+}
+
 variable "budget_email" {
   description = "Email address that receives budget alerts. Sensitive, so plans posted on pull requests don't show it."
   type        = string
