@@ -10,21 +10,24 @@ Weekend 0: repo scaffold, nothing deployed. The spot quota for G instances is pe
 
 | Path | Holds |
 | --- | --- |
-| `infra/bootstrap/` | Terraform applied once by hand: state bucket, GitHub OIDC provider, CI role. Kept between sessions. |
+| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts. Kept between sessions. |
 | `infra/cluster/` | Terraform for VPC, EKS, Karpenter and IAM. Destroyed after every session. |
 | `platform/` | ArgoCD app-of-apps and add-ons: Karpenter NodePools, KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. |
 | `serving/` | vLLM deployment values and manifests. |
 | `bench/` | Load-test scripts, prompt sets and `results.csv`. |
 | `docs/` | Write-up, runbook and architecture notes. |
+| `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
 ## Commands
 
 ```bash
 prek install                                  # once per clone: installs the git hooks
 prek run --all-files                          # fmt, tflint, checkov, gitleaks, yaml checks; required before commits
-terraform -chdir=infra/cluster init
+terraform -chdir=infra/cluster init -backend-config=../backend.hcl
 terraform -chdir=infra/cluster plan           # plan only; applies are the human's (see Rules)
 ```
+
+State lives in an existing S3 bucket, one key per stack under `llm-inference-eks/`. The bucket name contains the account ID, so it stays in the gitignored `infra/backend.hcl` (template: `infra/backend.hcl.example`).
 
 ## Rules
 

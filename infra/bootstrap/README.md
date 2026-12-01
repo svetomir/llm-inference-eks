@@ -1,0 +1,21 @@
+# bootstrap
+
+The long-lived stack, applied once by hand and kept when the cluster is destroyed:
+
+- **GitHub OIDC provider**, so GitHub Actions gets short-lived AWS credentials instead of stored keys
+- **`llm-inference-eks-ci-plan` role**: read-only access to the account, plus writes to this project's state lock files. CI can plan but never apply.
+- **Monthly cost budget** for the whole account: emails at $50, $100 and $200 of actual spend, and when the forecast passes $200
+
+State lives in an existing S3 bucket under `llm-inference-eks/bootstrap/`.
+
+## Apply
+
+```bash
+cp infra/backend.hcl.example infra/backend.hcl                              # fill in the bucket
+cp infra/bootstrap/terraform.tfvars.example infra/bootstrap/terraform.tfvars  # fill in the values
+terraform -chdir=infra/bootstrap init -backend-config=../backend.hcl
+terraform -chdir=infra/bootstrap plan -out=tfplan
+terraform -chdir=infra/bootstrap apply tfplan
+```
+
+Then store the `ci_plan_role_arn` output as the `AWS_PLAN_ROLE_ARN` variable of the GitHub repo.

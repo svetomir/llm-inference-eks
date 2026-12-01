@@ -22,6 +22,7 @@ repos:
     hooks:
       - id: terraform_fmt
       - id: terraform_tflint
+        args: [--hook-config=--tool-version=0.66.0] # downloads and caches tflint; no local install needed
 
   - repo: https://github.com/bridgecrewio/checkov
     rev: 3.4.14
