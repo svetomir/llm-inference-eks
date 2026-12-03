@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` is written but not yet applied, and `platform/` comes next. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` comes next. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
 
 ## Layout
 
