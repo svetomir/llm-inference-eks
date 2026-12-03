@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` comes next. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` (PR on branch `platform`) bootstrapped the same day: ESO synced Argo CD's credential, and all apps reached Synced and Healthy. Still to do: the GPU smoke test (`platform/tests/`), then merge. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
 
 ## Layout
 
@@ -12,7 +12,8 @@ Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a te
 | --- | --- |
 | `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the Tailscale secret. Kept between sessions. |
 | `infra/cluster/` | Terraform for VPC, EKS, Karpenter and IAM. Destroyed after every session. |
-| `platform/` | ArgoCD app-of-apps and add-ons: Karpenter NodePools, KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. |
+| `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
+| `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
 | `serving/` | vLLM deployment values and manifests. |
 | `bench/` | Load-test scripts, prompt sets and `results.csv`. |
 | `docs/` | Write-up, runbook and architecture notes. |
@@ -37,6 +38,8 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 - `.claude/hooks/guard_mutations.py` blocks those commands for Claude Code. It is a seatbelt, not a sandbox: never route around it through scripts, Makefiles or `bash -c`.
 - When a change needs an apply, give the exact command for the human to run and what its plan should show.
 - Cluster state comes from Git through ArgoCD. Fix drift by changing the manifest, never by hand.
+- Secrets live in AWS Secrets Manager and reach the cluster only through External Secrets Operator (`platform/secrets/`). ESO's Pod Identity role in `infra/cluster/external_secrets.tf` lists each secret it may read; add a secret there before adding its ExternalSecret. Never put secret values in Git or Terraform.
+- Argo CD reads this repo through a GitHub App stored in `llm-inference/argocd-github-app`.
 
 ### AWS
 

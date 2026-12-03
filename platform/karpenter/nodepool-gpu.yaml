@@ -1,0 +1,45 @@
+# GPU capacity: g6 (NVIDIA L4), one GPU per node, one vLLM replica per GPU.
+# The limits are the project's spending cap. Never raise them unless asked.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu
+spec:
+  template:
+    metadata:
+      labels:
+        pool: gpu
+        # The NVIDIA device plugin's default affinity selects nodes with this label.
+        nvidia.com/gpu.present: "true"
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: gpu
+      requirements:
+        - key: karpenter.k8s.aws/instance-family
+          operator: In
+          values: ["g6"]
+        - key: karpenter.k8s.aws/instance-gpu-count
+          operator: In
+          values: ["1"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        # On-demand only until the G-instance spot quota is approved; then
+        # ["spot", "on-demand"], which Karpenter tries in that order.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]
+      # Only pods that tolerate this taint land on GPU nodes.
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      expireAfter: 720h
+  limits:
+    cpu: 16
+    nvidia.com/gpu: 2
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m

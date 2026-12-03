@@ -1,0 +1,26 @@
+# Advertises each node's GPUs as the nvidia.com/gpu resource. The EKS AL2023 NVIDIA AMI
+# ships the driver and container toolkit but not this plugin. Its default affinity
+# selects nodes labeled nvidia.com/gpu.present=true, which the gpu NodePool sets, and
+# its default tolerations cover the nvidia.com/gpu taint.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nvidia-device-plugin
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: https://nvidia.github.io/k8s-device-plugin
+    chart: nvidia-device-plugin
+    targetRevision: 0.20.2
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: nvidia-device-plugin
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

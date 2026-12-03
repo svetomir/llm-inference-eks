@@ -1,0 +1,40 @@
+# The Karpenter controller. Its AWS side (IAM roles, Pod Identity, interruption queue)
+# comes from infra/cluster/karpenter.tf.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: karpenter
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: default
+  source:
+    repoURL: oci://public.ecr.aws/karpenter/karpenter
+    path: "."
+    targetRevision: 1.15.3
+    helm:
+      # CRDs come from the karpenter-crd app.
+      skipCrds: true
+      valuesObject:
+        settings:
+          clusterName: "{{ .Values.clusterName }}"
+          interruptionQueue: "{{ .Values.clusterName }}-karpenter"
+        controller:
+          env:
+            # Nodes block pods from IMDS (hop limit 1), so the region can't be discovered.
+            - name: AWS_REGION
+              value: "{{ .Values.region }}"
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

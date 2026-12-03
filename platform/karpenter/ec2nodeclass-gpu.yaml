@@ -1,0 +1,32 @@
+# Node class for GPU nodes. The same AL2023 alias as the default class: for NVIDIA
+# instance types, Karpenter resolves it to the AL2023 NVIDIA variant, which ships the
+# driver and container toolkit. The larger disk holds the vLLM image and model weights.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: gpu
+spec:
+  role: llm-inference-karpenter-node
+  amiSelectorTerms:
+    - alias: al2023@v20261119
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llm-inference
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llm-inference
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1
+    httpTokens: required
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 100Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  tags:
+    project: llm-inference
+    managed-by: karpenter

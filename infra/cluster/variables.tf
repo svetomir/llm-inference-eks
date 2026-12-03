@@ -54,6 +54,12 @@ variable "tailscale_secret_name" {
   default     = "llm-inference/tailscale-oauth"
 }
 
+variable "argocd_github_app_secret_name" {
+  description = "Secrets Manager secret, created by infra/bootstrap, that holds the GitHub App Argo CD reads the repo with. External Secrets Operator may read it."
+  type        = string
+  default     = "llm-inference/argocd-github-app"
+}
+
 variable "tailscale_tag" {
   description = "Tag the subnet router joins the tailnet with. The OAuth client must be allowed to use it, and the tailnet policy auto-approves its routes."
   type        = string

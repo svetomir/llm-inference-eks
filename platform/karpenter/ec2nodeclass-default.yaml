@@ -1,0 +1,32 @@
+# Node class for CPU nodes. The role, subnets and security group come from infra/cluster.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+spec:
+  role: llm-inference-karpenter-node
+  amiSelectorTerms:
+    # EKS-optimized AL2023, pinned. The version matches the system node group's AMI
+    # release; bump it deliberately (see platform/README.md).
+    - alias: al2023@v20261119
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llm-inference
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: llm-inference
+  metadataOptions:
+    httpEndpoint: enabled
+    httpProtocolIPv6: disabled
+    httpPutResponseHopLimit: 1
+    httpTokens: required
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 40Gi
+        volumeType: gp3
+        encrypted: true
+        deleteOnTermination: true
+  tags:
+    project: llm-inference
+    managed-by: karpenter
