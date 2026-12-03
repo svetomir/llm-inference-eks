@@ -88,8 +88,10 @@ resource "aws_vpc_security_group_ingress_rule" "api_from_router" {
 
 resource "aws_instance" "router" {
   #checkov:skip=CKV_AWS_126:Basic monitoring is enough for a router that lives one session.
-  ami                         = data.aws_ssm_parameter.router_ami.insecure_value
-  instance_type               = "t4g.nano"
+  ami = data.aws_ssm_parameter.router_ami.insecure_value
+  # Not t4g.nano: with 0.5 GiB, dnf runs out of memory loading Amazon Linux's package
+  # metadata while installing Tailscale.
+  instance_type               = "t4g.micro"
   subnet_id                   = module.vpc.private_subnets[0]
   vpc_security_group_ids      = [aws_security_group.router.id]
   iam_instance_profile        = aws_iam_instance_profile.router.name
@@ -117,6 +119,10 @@ resource "aws_instance" "router" {
   tags = {
     Name = "${var.cluster_name}-tailscale-router"
   }
+
+  # The boot script needs the internet through the NAT gateway. Without this, the router
+  # can boot as soon as its subnet exists, before the NAT gateway and its route do.
+  depends_on = [module.vpc]
 
   lifecycle {
     # A newer AMI shouldn't replace the router mid-session; the next apply picks it up.

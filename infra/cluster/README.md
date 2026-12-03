@@ -4,7 +4,7 @@ The per-session stack: applied at the start of a working session, destroyed at t
 
 - **VPC `10.42.0.0/16`:** three zones, a private /19 per zone for nodes and pods, a public /24 per zone, one NAT gateway, and an S3 gateway endpoint so model weights skip the NAT gateway.
 - **EKS 1.37, private:** the API endpoint is reachable only from inside the VPC. Access entries only, with cluster admin for the IAM Identity Center `AdministratorAccess` role. EKS Pod Identity for workload IAM. Kubernetes API data is encrypted with the default AWS-owned key. Control plane logs are kept 7 days.
-- **Tailscale subnet router:** a `t4g.nano` in a private subnet with no public IP and no inbound rules. It joins your tailnet as an ephemeral node and advertises the VPC CIDR, so kubectl on your laptop reaches the private endpoint. Its auth secret comes from Secrets Manager at boot.
+- **Tailscale subnet router:** a `t4g.micro` in a private subnet with no public IP and no inbound rules. It joins your tailnet as an ephemeral node and advertises the VPC CIDR, so kubectl on your laptop reaches the private endpoint. Its auth secret comes from Secrets Manager at boot.
 - **System node group:** 2 × `t4g.large` (Graviton, arm64) on demand, for CoreDNS, ArgoCD and the Karpenter controller.
 - **Karpenter, AWS side:** controller role (Pod Identity), node role, and the interruption queue with its EventBridge rules.
 
@@ -34,7 +34,7 @@ About $0.29 an hour while the cluster is up, before any GPU node, at us-east-1 o
 | EKS control plane | 0.10 |
 | NAT gateway (plus $0.045 per GB through it) | 0.045 |
 | 2 × t4g.large | 0.134 |
-| t4g.nano Tailscale router | 0.004 |
+| t4g.micro Tailscale router | 0.008 |
 
 ## Once per tailnet
 
