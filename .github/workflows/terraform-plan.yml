@@ -31,13 +31,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stack: [bootstrap]
+        stack: [bootstrap, cluster]
     defaults:
       run:
         working-directory: infra/${{ matrix.stack }}
     env:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
+      # Bootstrap-only inputs. Terraform ignores TF_VAR_ values a stack doesn't declare.
       TF_VAR_state_bucket: ${{ vars.TF_STATE_BUCKET }}
       TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }}
     steps:
@@ -54,8 +55,12 @@ jobs:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
           terraform_wrapper: false
 
+      # Masked, so plans printed in the log show *** instead of the account ID.
       - name: Account ID for allowed_account_ids
-        run: echo "TF_VAR_account_id=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_ENV"
+        run: |
+          account_id=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::${account_id}"
+          echo "TF_VAR_account_id=${account_id}" >> "$GITHUB_ENV"
 
       - name: Init
         run: >-
@@ -94,7 +99,8 @@ jobs:
             const marker = `<!-- terraform-plan:${STACK} -->`;
             const status = { '0': 'no changes', '2': 'changes', '1': 'plan failed' }[EXITCODE] ?? 'unknown';
             const max = 60000;
-            let plan = fs.readFileSync(PLAN_FILE, 'utf8');
+            // Log masking doesn't reach comments, so hide 12-digit account IDs in ARNs here too.
+            let plan = fs.readFileSync(PLAN_FILE, 'utf8').replace(/\b\d{12}\b/g, '<account-id>');
             if (plan.length > max) plan = '… (truncated; the full plan is in the job log)\n' + plan.slice(-max);
             const { owner, repo } = context.repo;
             const sha = context.payload.pull_request.head.sha.slice(0, 7);
