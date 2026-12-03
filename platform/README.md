@@ -112,7 +112,7 @@ kubectl -n argocd get secret argocd-initial-admin-secret \
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 ```
 
-Before `terraform destroy`, remove Karpenter's nodes:
+Before `terraform destroy`, have Karpenter remove its nodes and instance profiles:
 
 ```bash
 scripts/teardown.sh

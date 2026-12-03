@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` comes next. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` (PR on branch `platform`) bootstrapped the same day: ESO synced Argo CD's credential, and all apps reached Synced and Healthy. Still to do: the GPU smoke test (`platform/tests/`), then merge. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
 
 ## Layout
 

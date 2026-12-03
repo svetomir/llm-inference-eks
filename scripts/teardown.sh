@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Removes the nodes Karpenter launched, so `terraform destroy` of infra/cluster can
-# delete the VPC. Terraform doesn't know about Karpenter's instances, and their network
-# interfaces would block the VPC's deletion.
+# Removes what Karpenter created outside Terraform, so `terraform destroy` of
+# infra/cluster succeeds:
+# - its nodes, whose network interfaces would block deleting the VPC
+# - the instance profiles it made for each EC2NodeClass, which would block deleting
+#   the node IAM role
 #
 # Run from the repo root with kubectl pointed at the cluster, then destroy.
 set -euo pipefail
@@ -20,5 +22,8 @@ if kubectl get nodeclaims -o name | grep -q .; then
   kubectl wait --for=delete nodeclaims --all --timeout=15m
 fi
 
-echo "Karpenter's nodes are gone. Next:"
+echo "Deleting EC2NodeClasses; Karpenter removes their instance profiles..."
+kubectl delete ec2nodeclasses --all --timeout=5m
+
+echo "Karpenter's nodes and instance profiles are gone. Next:"
 echo "  terraform -chdir=infra/cluster destroy"

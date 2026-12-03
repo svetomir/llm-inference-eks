@@ -103,7 +103,7 @@ terraform -chdir=infra/cluster destroy
 
 The router's ephemeral node leaves the tailnet on its own soon after.
 
-If `platform/` was bootstrapped, run `scripts/teardown.sh` before `destroy`. It deletes Karpenter's NodePools so Karpenter terminates the nodes it launched; Terraform doesn't know about them, and their network interfaces would block deleting the VPC.
+If `platform/` was bootstrapped, run `scripts/teardown.sh` before `destroy`. It has Karpenter remove what it created outside Terraform: its nodes, whose network interfaces would block deleting the VPC, and its instance profiles, which would block deleting the node role.
 
 Next in a session: `platform/README.md`.
 
