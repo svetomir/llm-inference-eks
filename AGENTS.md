@@ -4,13 +4,13 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 0: repo scaffold, nothing deployed. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` is written but not yet applied, and `platform/` comes next. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
 
 ## Layout
 
 | Path | Holds |
 | --- | --- |
-| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts. Kept between sessions. |
+| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the Tailscale secret. Kept between sessions. |
 | `infra/cluster/` | Terraform for VPC, EKS, Karpenter and IAM. Destroyed after every session. |
 | `platform/` | ArgoCD app-of-apps and add-ons: Karpenter NodePools, KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. |
 | `serving/` | vLLM deployment values and manifests. |
@@ -42,6 +42,8 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 
 - Region `us-east-1`, one personal account. The provider pins it with `allowed_account_ids`, read from a gitignored `*.tfvars` file.
 - Tag every resource `project=llm-inference` through the provider's `default_tags`.
+- The EKS API endpoint is private. kubectl reaches it over Tailscale, through the subnet router in `infra/cluster/tailscale.tf`. Never make the endpoint public to work around a broken route.
+- System nodes are Graviton (`t4g`, arm64). Anything that runs on them needs an arm64 or multi-arch image.
 - GPU nodes are the g6 family (NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them unless asked.
 - Spot first with on-demand fallback, once the spot quota is approved.
 
@@ -60,7 +62,10 @@ This repo will be public.
 
 ### Scope
 
-Out of scope unless asked: KServe, a service mesh, multi-GPU serving and fine-tuning. SGLang appears only as a weekend 4 comparison.
+Out of scope unless asked: KServe, a service mesh, multi-GPU serving and fine-tuning. Two optional weekend 4 stretches, and nothing else from them before then:
+
+- SGLang: the same benchmark against a second engine.
+- llm-d router: its prefix-aware Endpoint Picker in standalone mode, compared with a plain Service across two vLLM replicas. Only the router; llm-d's prefill/decode disaggregation and expert parallelism need more GPUs than this project runs.
 
 ## Roadmap
 
