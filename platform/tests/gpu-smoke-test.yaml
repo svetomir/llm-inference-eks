@@ -1,0 +1,21 @@
+# Weekend 1 check: a pod that asks for one GPU makes Karpenter launch a g6 node, and
+# nvidia-smi inside it sees the L4. Applied by hand for the test; no Argo CD app syncs
+# this directory. Delete the pod afterwards and Karpenter removes the node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-smoke-test
+  namespace: default
+spec:
+  restartPolicy: Never
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+  containers:
+    - name: cuda
+      image: nvidia/cuda:12.4.1-base-ubuntu22.04
+      command: ["nvidia-smi"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1

@@ -1,0 +1,13 @@
+# Values for the external-secrets Helm chart. scripts/bootstrap.sh installs it before
+# Argo CD, because Argo CD's own repository credential comes through it.
+
+installCRDs: true
+
+global:
+  # Keep ESO on the managed system nodes, never on nodes Karpenter can remove.
+  nodeSelector:
+    pool: system
+
+serviceAccount:
+  # Must match the Pod Identity association in infra/cluster/external_secrets.tf.
+  name: external-secrets

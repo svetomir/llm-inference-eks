@@ -1,0 +1,8 @@
+# The root app (created by scripts/bootstrap.sh) overrides repoURL and revision, so a
+# test session can track a branch before it merges.
+repoURL: https://github.com/svetomir/llm-inference-eks
+revision: main
+
+# Must match infra/cluster: the cluster name also names Karpenter's queue and roles.
+clusterName: llm-inference
+region: us-east-1

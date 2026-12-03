@@ -7,6 +7,7 @@ The per-session stack: applied at the start of a working session, destroyed at t
 - **Tailscale subnet router:** a `t4g.micro` in a private subnet with no public IP and no inbound rules. It joins your tailnet as an ephemeral node and advertises the VPC CIDR, so kubectl on your laptop reaches the private endpoint. Its auth secret comes from Secrets Manager at boot.
 - **System node group:** 2 × `t4g.large` (Graviton, arm64) on demand, for CoreDNS, ArgoCD and the Karpenter controller.
 - **Karpenter, AWS side:** controller role (Pod Identity), node role, and the interruption queue with its EventBridge rules.
+- **External Secrets Operator, AWS side:** a Pod Identity role that can read only the Secrets Manager secrets listed in `external_secrets.tf`.
 
 Terraform here talks only to AWS APIs, never to Kubernetes. CI can plan the stack whether or not the cluster exists, and `destroy` never needs to reach the cluster. Everything inside the cluster (Karpenter itself, NodePools, add-ons) comes from `platform/` through ArgoCD.
 
@@ -102,6 +103,8 @@ terraform -chdir=infra/cluster destroy
 
 The router's ephemeral node leaves the tailnet on its own soon after.
 
-Once `platform/` runs Karpenter, delete its NodePools before `destroy`. Karpenter then terminates the nodes it launched; Terraform doesn't know about them, and their network interfaces would block deleting the VPC.
+If `platform/` was bootstrapped, run `scripts/teardown.sh` before `destroy`. It deletes Karpenter's NodePools so Karpenter terminates the nodes it launched; Terraform doesn't know about them, and their network interfaces would block deleting the VPC.
+
+Next in a session: `platform/README.md`.
 
 If the router never joins, open a shell on it through SSM (`aws ssm start-session --target` plus the `tailscale_router_instance_id` output) and check `/var/log/cloud-init-output.log`.

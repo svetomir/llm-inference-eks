@@ -1,0 +1,25 @@
+# Karpenter's CRDs, from their own chart: Helm installs a chart's crds/ directory once
+# and never upgrades it, so Karpenter recommends a separate CRD chart.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: karpenter-crd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: default
+  source:
+    repoURL: oci://public.ecr.aws/karpenter/karpenter-crd
+    path: "."
+    targetRevision: 1.15.3
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # The CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true
