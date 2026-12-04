@@ -104,7 +104,19 @@ terraform -chdir=infra/cluster destroy
 
 The router's ephemeral node leaves the tailnet on its own soon after.
 
-If `platform/` was bootstrapped, run `scripts/teardown.sh` before `destroy`. It has Karpenter remove what it created outside Terraform: its nodes, whose network interfaces would block deleting the VPC, and its instance profiles, which would block deleting the node role.
+If `platform/` was bootstrapped, run `scripts/teardown.sh` before `destroy`. It has Karpenter remove what it created outside Terraform: its nodes, whose network interfaces would block deleting the VPC, and its instance profiles, which would block deleting the node role. It then deletes network interfaces the VPC CNI left behind.
+
+If `destroy` still stalls on a private subnet or the node security group, and then fails with `DependencyViolation`, look for a detached interface the VPC CNI left behind, described `aws-K8S-<instance id>`. One can still appear during `destroy`, from the system nodes.
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=status,Values=available \
+  'Name=description,Values=aws-K8S-*' \
+  --query 'NetworkInterfaces[].[NetworkInterfaceId,SubnetId]' \
+  --output table
+```
+
+Delete each one with `aws ec2 delete-network-interface --network-interface-id <id>`, then run `destroy` again.
 
 Next in a session: `platform/README.md`.
 
