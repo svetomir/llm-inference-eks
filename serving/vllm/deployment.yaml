@@ -1,5 +1,5 @@
 # One vLLM replica on one L4, serving Qwen3-8B through the OpenAI-compatible API.
-# Model variant: Qwen3-8B-FP8 (weekend 4). To switch, change the S3 path and local path in
+# Model variant: Qwen3-8B-AWQ (weekend 4). To switch, change the S3 path and local path in
 # fetch-weights, and the model path and --served-model-name in vllm, together.
 # Startup, in order (each stage is timed by bench/cold_start.py):
 #   1. Karpenter launches a g6 node for the pending pod.
@@ -50,8 +50,8 @@ spec:
             - cp
             - --recursive
             - --only-show-errors
-            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B-FP8/
-            - /models/Qwen/Qwen3-8B-FP8/
+            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B-AWQ/
+            - /models/Qwen/Qwen3-8B-AWQ/
           env:
             - name: AWS_REGION
               value: us-east-1
@@ -77,10 +77,11 @@ spec:
           image: vllm/vllm-openai:v0.34.0
           # The image's entrypoint is `vllm serve`; the model path is its first argument.
           args:
-            # vLLM reads the quantization (FP8, 128x128 blocks) from the model's config.json.
-            - /models/Qwen/Qwen3-8B-FP8
+            # vLLM reads the quantization (AWQ: 4-bit weights in groups of 128) and the
+            # activation dtype (float16 for this checkpoint) from the model's config.json.
+            - /models/Qwen/Qwen3-8B-AWQ
             # Each variant gets its own name, so the bench CSVs record what ran.
-            - --served-model-name=qwen3-8b-fp8
+            - --served-model-name=qwen3-8b-awq
             # 8k tokens left room for KV cache next to ~16 GB of BF16 weights; kept for
             # every variant so runs stay comparable.
             - --max-model-len=8192
