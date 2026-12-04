@@ -34,24 +34,35 @@ spec:
           operator: Exists
           effect: NoSchedule
       initContainers:
+        # AWS CLI v2 rather than s5cmd: s5cmd 2.3.0's AWS SDK refuses Pod Identity's
+        # credential endpoint (169.254.170.23) and finds no credentials. The CLI's CRT
+        # transfer client (aws-cli-config.yaml) downloads parts in parallel.
         - name: fetch-weights
-          image: peakcom/s5cmd:v2.3.0
+          image: amazon/aws-cli:2.43.2
           args:
+            - s3
             - cp
-            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B/*
+            - --recursive
+            - --only-show-errors
+            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B/
             - /models/Qwen/Qwen3-8B/
           env:
             - name: AWS_REGION
               value: us-east-1
+            - name: AWS_CONFIG_FILE
+              value: /etc/aws/config
           resources:
             requests:
-              cpu: "1"
-              memory: 512Mi
-            limits:
+              cpu: "2"
               memory: 1Gi
+            limits:
+              memory: 2Gi
           volumeMounts:
             - name: models
               mountPath: /models
+            - name: aws-cli-config
+              mountPath: /etc/aws
+              readOnly: true
       containers:
         - name: vllm
           image: vllm/vllm-openai:v0.34.0
@@ -112,6 +123,9 @@ spec:
         - name: models
           emptyDir:
             sizeLimit: 40Gi
+        - name: aws-cli-config
+          configMap:
+            name: aws-cli-config
         - name: dshm
           emptyDir:
             medium: Memory

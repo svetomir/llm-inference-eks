@@ -6,6 +6,7 @@ vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) (BF16) on 
 | --- | --- | --- |
 | `vllm/deployment.yaml` | vLLM: one GPU, weights fetched from S3 to local NVMe at startup, `--api-key` required | Argo CD |
 | `vllm/api-key.yaml` | ExternalSecret for the API key | Argo CD |
+| `vllm/aws-cli-config.yaml` | Turns on the AWS CLI's parallel (CRT) transfer client for `fetch-weights` | Argo CD |
 | `vllm/service.yaml` | ClusterIP service on port 8000 | Argo CD |
 | `vllm/serviceaccounts.yaml` | `vllm` (reads weights) and `model-sync` (writes them), each with a Pod Identity role from `infra/cluster/serving.tf` | Argo CD |
 | `jobs/sync-model.yaml` | Copies a model from Hugging Face to S3, once per model | hand |
