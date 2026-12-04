@@ -97,6 +97,18 @@ sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/load-test.yaml | kubectl apply -f -
 ```
 
+SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
+
+```bash
+kubectl -n serving delete job slo-test --ignore-not-found
+sed 's/value: baseline-bf16/value: fp8/' \
+  serving/jobs/slo-test.yaml | kubectl apply -f -
+kubectl -n serving logs -f job/slo-test \
+  --pod-running-timeout=5m | tee /tmp/slo-test.log
+grep '^SLO,' /tmp/slo-test.log \
+  | cut -d, -f2- >> bench/slo.csv
+```
+
 Quality check (`bench/quality.py`), from the laptop through the port-forward. It sends the first 250 GSM8K test problems with thinking off and greedy decoding, and scores each final answer. Each run writes `bench/quality/<config>/<timestamp>.jsonl` and appends a row to `bench/quality.csv`; `--ref` compares with an earlier config problem by problem. Don't run it during a load test:
 
 ```bash

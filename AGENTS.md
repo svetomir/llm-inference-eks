@@ -21,7 +21,7 @@ AWS declined the spot quota for G instances (2026-12-04), so GPU nodes are on-de
 | `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
 | `serving/` | vLLM on one GPU (`vllm/`, synced by Argo CD; 0 replicas in Git, scaled by hand) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3). Runbook in `serving/README.md`. |
-| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), `load_test.py` (in the cluster via `serving/jobs/load-test.yaml`; rows go to `results.csv`), and `quality.py` (laptop; GSM8K accuracy, rows go to `quality.csv`). |
+| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), `load_test.py` (in the cluster via `serving/jobs/load-test.yaml` and `slo-test.yaml`; rows go to `results.csv` and `slo.csv`), and `quality.py` (laptop; GSM8K accuracy, rows go to `quality.csv`). |
 | `docs/` | Write-up, runbook and architecture notes. |
 | `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
@@ -68,9 +68,9 @@ This repo will be public.
 - Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
 - Record the GPU instance type and capacity type with every run; cost per token depends on them.
 - Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16, 32 and 64 (32 since weekend 4; earlier runs have no 32 row). `bench/load_test.py` does this: fixed seeded prompts of ~400 tokens (394 measured), 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
-- Latency limit (SLO): TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. A configuration's result is its $ per 1M output tokens at the highest concurrency that meets both. The BF16 reference stays concurrency 16 at $1.07, although its TTFT p95 (2.04 s) is 41 ms over, so no gain is overstated.
-- Every change of model or KV-cache dtype also runs `bench/quality.py` (the first 250 GSM8K test problems, thinking off, greedy) with `--ref baseline-bf16`, and reports the answers lost and gained.
-- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`, quality runs to `bench/quality.csv` (per-problem results in `bench/quality/`). Never edit past rows in any of them.
+- Latency limit (SLO): TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms, under random arrivals. Every configuration also runs the SLO test (`bench/load_test.py --rates`, job `serving/jobs/slo-test.yaml`): Poisson arrivals at rising rates. Its result is $ per 1M output tokens at the highest rate that meets both. The concurrency sweep starts N requests at once, so its TTFT measures a burst: report it, but don't judge the SLO on it.
+- Every change that alters the math (model, KV-cache dtype, linear kernel) also runs `bench/quality.py` (the first 250 GSM8K test problems, thinking off, greedy) with `--ref baseline-bf16`, and reports the answers lost and gained.
+- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. SLO tests go to `bench/slo.csv`, cold-start runs to `bench/cold_start.csv`, quality runs to `bench/quality.csv` (per-problem results in `bench/quality/`). Never edit past rows in any of them.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
 ### Scope

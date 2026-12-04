@@ -17,12 +17,22 @@ vLLM runs on / output tokens per hour x 1,000,000, with the price from OpenCost
 
 Runs in the cluster as serving/jobs/load-test.yaml (see serving/README.md). Prints
 one RESULT line per level, in bench/results.csv's column order.
+
+With --rates it runs the SLO test instead (serving/jobs/slo-test.yaml). The sweep
+starts N requests at once, so its TTFT measures a burst; real traffic arrives spread
+out. Here requests arrive at random, as a Poisson process at each rate (requests/s)
+for --duration-s, from a fixed seed, whether or not the server keeps up. Latency counts
+from each request's scheduled arrival, and requests arriving in the first --warmup-s
+are left out of the stats. It stops raising the rate once TTFT p95 passes
+--stop-ttft-ms. Prints one SLO line per rate, in bench/slo.csv's column order. A
+config's result is its $ per 1M output tokens at the highest rate that meets the SLO.
 """
 
 import argparse
 import asyncio
 import csv
 import io
+import itertools
 import json
 import math
 import os
@@ -40,6 +50,12 @@ COLUMNS = [
     "concurrency", "requests", "failed", "prompt_tokens", "output_tokens", "duration_s",
     "requests_per_s", "output_tokens_per_s", "ttft_p50_ms", "ttft_p95_ms", "tpot_p50_ms",
     "usd_per_1m_output_tokens",
+]
+SLO_COLUMNS = [
+    "timestamp_utc", "config", "model", "instance_type", "capacity_type", "usd_per_hour",
+    "rate_per_s", "requests", "measured", "failed", "prompt_tokens", "output_tokens",
+    "duration_s", "output_tokens_per_s", "ttft_p50_ms", "ttft_p95_ms", "tpot_p50_ms",
+    "tpot_p95_ms", "meets_slo", "usd_per_1m_output_tokens",
 ]
 
 WORDS = (
@@ -151,6 +167,96 @@ async def run_level(client, model, prompts, concurrency, output_tokens) -> dict:
     }
 
 
+async def run_rate(client, model, prompts, rate, output_tokens, warmup_s, seed) -> dict:
+    """Open loop: requests arrive as a Poisson process at `rate` per second, so an
+    overloaded server shows up as a growing queue rather than a client that waits."""
+    rng = random.Random(seed)
+    offsets = list(itertools.accumulate(rng.expovariate(rate) for _ in prompts))
+    began = time.perf_counter()
+    results = []
+
+    async def arrive(offset, prompt):
+        await asyncio.sleep(max(0.0, began + offset - time.perf_counter()))
+        try:
+            _, first, end, usage = await one_request(client, model, prompt, output_tokens)
+        except Exception as error:  # noqa: BLE001 - count failures, keep the run going
+            results.append((offset, error))
+        else:
+            # Latency from the scheduled arrival, so a late client can't hide queueing.
+            results.append((offset, (began + offset, first, end, usage)))
+
+    await asyncio.gather(*(arrive(o, p) for o, p in zip(offsets, prompts)))
+
+    # Requests arriving during the warm-up fill an idle server; only later ones count.
+    measured = [r for offset, r in results if offset >= warmup_s]
+    done = [r for r in measured if not isinstance(r, Exception) and r[1] is not None and r[3]]
+    ttft = [(first - start) * 1000 for start, first, _, _ in done]
+    tpot = [
+        (end - first) * 1000 / (usage.completion_tokens - 1)
+        for _, first, end, usage in done
+        if usage.completion_tokens > 1
+    ]
+    output = sum(usage.completion_tokens for *_, usage in done)
+    prompt_tokens = [usage.prompt_tokens for *_, usage in done]
+    # Output tokens over the time they arrived in: the load the node took on. Close to
+    # rate x 256 when the server keeps up; rows that miss the SLO overstate it.
+    window = offsets[-1] - warmup_s
+    return {
+        "requests": len(prompts),
+        "measured": len(measured),
+        "failed": len(measured) - len(done),
+        "prompt_tokens": round(sum(prompt_tokens) / len(prompt_tokens)) if prompt_tokens else None,
+        "output_tokens": output,
+        "duration_s": round(window, 1),
+        "output_tokens_per_s": round(output / window, 1) if window > 0 else None,
+        "ttft_p50_ms": round(percentile(ttft, 50)) if ttft else None,
+        "ttft_p95_ms": round(percentile(ttft, 95)) if ttft else None,
+        "tpot_p50_ms": round(percentile(tpot, 50), 1) if tpot else None,
+        "tpot_p95_ms": round(percentile(tpot, 95), 1) if tpot else None,
+    }
+
+
+async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -> None:
+    for rate in (float(r) for r in args.rates.split(",")):
+        count = max(20, round(rate * args.duration_s))
+        seed = args.seed + 10_000 + round(rate * 100)
+        prompts = make_prompts(count, args.prompt_words, seed=seed)
+        print(f"rate {rate}/s: {count} requests", flush=True)
+        stats = await run_rate(client, model, prompts, rate, args.output_tokens, args.warmup_s, seed)
+        p95, tpot = stats["ttft_p95_ms"], stats["tpot_p50_ms"]
+        meets = (
+            stats["measured"] > 0 and stats["failed"] == 0
+            and p95 is not None and p95 <= args.slo_ttft_ms
+            and tpot is not None and tpot <= args.slo_tpot_ms
+        )
+        cost = (
+            round(usd_per_hour / (stats["output_tokens_per_s"] * 3600) * 1_000_000, 3)
+            if usd_per_hour and stats["output_tokens_per_s"]
+            else None
+        )
+        row = {
+            "timestamp_utc": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+            "config": args.config,
+            "model": model,
+            "instance_type": instance_type,
+            "capacity_type": capacity,
+            "usd_per_hour": usd_per_hour,
+            "rate_per_s": rate,
+            **stats,
+            "meets_slo": meets,
+            "usd_per_1m_output_tokens": cost,
+        }
+        print(f"  {stats['output_tokens_per_s']} tok/s, TTFT p50 {stats['ttft_p50_ms']} ms "
+              f"p95 {p95} ms, TPOT p50 {tpot} ms, ${cost} per 1M output tokens, "
+              f"{stats['failed']} failed, {'meets' if meets else 'misses'} the SLO", flush=True)
+        line = io.StringIO()
+        csv.DictWriter(line, fieldnames=SLO_COLUMNS, lineterminator="").writerow(row)
+        print(f"SLO,{line.getvalue()}", flush=True)
+        if p95 is None or p95 > args.stop_ttft_ms:
+            print(f"stopping: TTFT p95 is past {args.stop_ttft_ms:.0f} ms", flush=True)
+            break
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--base-url", default="http://vllm.serving:8000/v1")
@@ -165,6 +271,13 @@ async def main() -> int:
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")
+    # SLO test (open loop). Added in weekend 4; the concurrency sweep above is unchanged.
+    parser.add_argument("--rates", help="run the SLO test at these arrival rates (requests/s), e.g. 0.5,1,1.5")
+    parser.add_argument("--duration-s", type=float, default=120, help="SLO test: arrivals per rate")
+    parser.add_argument("--warmup-s", type=float, default=30, help="SLO test: arrivals left out of the stats")
+    parser.add_argument("--slo-ttft-ms", type=float, default=2000, help="SLO: TTFT p95 limit (AGENTS.md)")
+    parser.add_argument("--slo-tpot-ms", type=float, default=100, help="SLO: TPOT p50 limit (AGENTS.md)")
+    parser.add_argument("--stop-ttft-ms", type=float, default=10000, help="SLO test: stop once TTFT p95 passes this")
     args = parser.parse_args()
 
     api_key = os.environ.get("VLLM_API_KEY")
@@ -181,6 +294,10 @@ async def main() -> int:
 
     print("warming up", flush=True)
     await run_level(client, model, make_prompts(2, args.prompt_words, seed=0), 2, 16)
+
+    if args.rates:
+        await slo_test(client, model, args, instance_type, capacity, usd_per_hour)
+        return 0
 
     for concurrency in (int(c) for c in args.concurrency.split(",")):
         count = max(10, 2 * concurrency)
