@@ -16,7 +16,8 @@ import time
 from openai import OpenAI
 
 BASE_URL = os.environ.get("VLLM_BASE_URL", "http://localhost:8000/v1")
-MODEL = os.environ.get("VLLM_MODEL", "qwen3-8b")
+# Default: the model vLLM serves (each variant has its own name, such as qwen3-8b-fp8).
+MODEL = os.environ.get("VLLM_MODEL")
 PROMPT = "In two sentences, what problem does PagedAttention solve in LLM serving?"
 
 
@@ -27,12 +28,13 @@ def main() -> int:
         return 1
 
     client = OpenAI(base_url=BASE_URL, api_key=api_key)
+    model = MODEL or client.models.list().data[0].id
     start = time.perf_counter()
     first_token_at = None
     usage = None
 
     stream = client.chat.completions.create(
-        model=MODEL,
+        model=model,
         messages=[{"role": "user", "content": PROMPT}],
         stream=True,
         stream_options={"include_usage": True},

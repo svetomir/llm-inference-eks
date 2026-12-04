@@ -1,6 +1,6 @@
 # serving
 
-vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) (BF16) on one NVIDIA L4, through the OpenAI-compatible API. Argo CD syncs `vllm/` as the `serving` app.
+vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVIDIA L4, through the OpenAI-compatible API: BF16 for the baseline, or the [FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8) or [AWQ](https://huggingface.co/Qwen/Qwen3-8B-AWQ) variant named at the top of `vllm/deployment.yaml`. Argo CD syncs `vllm/` as the `serving` app.
 
 | Path | Holds | Applied by |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ uv run bench/cold_start.py --warm   # pod restart on a running GPU node
 
 The full run first scales to 0 and waits for Karpenter to remove the GPU node, which takes about 6 minutes.
 
-Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16 and 64 with ~400-token prompts and 256 output tokens each, takes about 6 minutes, and prints one `RESULT` line per level:
+Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16, 32 and 64 with ~400-token prompts and 256 output tokens each, takes about 7 minutes, and prints one `RESULT` line per level:
 
 ```bash
 kubectl -n serving create configmap load-test-script \
@@ -79,17 +79,30 @@ kubectl -n serving create configmap load-test-script \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n serving delete job load-test --ignore-not-found
 kubectl apply -f serving/jobs/load-test.yaml
-kubectl -n serving logs -f job/load-test
+kubectl -n serving logs -f job/load-test \
+  --pod-running-timeout=5m | tee /tmp/load-test.log
 ```
 
-Append its rows to `bench/results.csv`:
+Keep the log as it streams: once the job ends, Karpenter can remove its `cpu` node within a minute (`consolidateAfter: 1m`), and the pod's logs go with it. Append its rows to `bench/results.csv` from the saved copy:
 
 ```bash
-kubectl -n serving logs job/load-test \
-  | grep '^RESULT,' | cut -d, -f2- >> bench/results.csv
+grep '^RESULT,' /tmp/load-test.log \
+  | cut -d, -f2- >> bench/results.csv
 ```
 
-Change `CONFIG` in `jobs/load-test.yaml` to label a run (for example `fp8`) before applying it.
+The job labels its rows `baseline-bf16`. To label a run differently, swap the value as you apply the job, in place of the `kubectl apply` line above:
+
+```bash
+sed 's/value: baseline-bf16/value: fp8/' \
+  serving/jobs/load-test.yaml | kubectl apply -f -
+```
+
+Quality check (`bench/quality.py`), from the laptop through the port-forward. It sends the first 250 GSM8K test problems with thinking off and greedy decoding, and scores each final answer. Each run writes `bench/quality/<config>/<timestamp>.jsonl` and appends a row to `bench/quality.csv`; `--ref` compares with an earlier config problem by problem. Don't run it during a load test:
+
+```bash
+uv run bench/quality.py --config baseline-bf16
+uv run bench/quality.py --config fp8 --ref baseline-bf16
+```
 
 Stop GPU spending without destroying the cluster:
 

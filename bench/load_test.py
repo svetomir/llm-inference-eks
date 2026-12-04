@@ -154,9 +154,11 @@ async def run_level(client, model, prompts, concurrency, output_tokens) -> dict:
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--base-url", default="http://vllm.serving:8000/v1")
-    parser.add_argument("--model", default="qwen3-8b")
+    parser.add_argument("--model", help="served model name; default: the one vLLM serves")
     parser.add_argument("--config", default="baseline", help="label for this run, e.g. baseline-bf16")
-    parser.add_argument("--concurrency", default="1,4,16,64")
+    # 32 joined in weekend 4: BF16's KV-cache wall (~29 requests) sits between 16 and 64.
+    # Each level's prompts are seeded by seed + level, so the other levels didn't change.
+    parser.add_argument("--concurrency", default="1,4,16,32,64")
     # 390 words measured 394 prompt tokens with Qwen3's tokenizer. Keep it fixed: the
     # baseline in bench/results.csv used it.
     parser.add_argument("--prompt-words", type=int, default=390, help="about 400 prompt tokens")
@@ -170,18 +172,21 @@ async def main() -> int:
         print("VLLM_API_KEY is not set.", file=sys.stderr)
         return 1
     client = AsyncOpenAI(base_url=args.base_url, api_key=api_key, timeout=600)
+    # Each model variant has its own served name (qwen3-8b, qwen3-8b-fp8, ...), so the
+    # model column records what actually ran.
+    model = args.model or (await client.models.list()).data[0].id
     instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus)
-    print(f"target {args.base_url}, model {args.model}, node {instance_type} ({capacity}), "
+    print(f"target {args.base_url}, model {model}, node {instance_type} ({capacity}), "
           f"${usd_per_hour}/h", flush=True)
 
     print("warming up", flush=True)
-    await run_level(client, args.model, make_prompts(2, args.prompt_words, seed=0), 2, 16)
+    await run_level(client, model, make_prompts(2, args.prompt_words, seed=0), 2, 16)
 
     for concurrency in (int(c) for c in args.concurrency.split(",")):
         count = max(10, 2 * concurrency)
         prompts = make_prompts(count, args.prompt_words, seed=args.seed + concurrency)
         print(f"concurrency {concurrency}: {count} requests", flush=True)
-        stats = await run_level(client, args.model, prompts, concurrency, args.output_tokens)
+        stats = await run_level(client, model, prompts, concurrency, args.output_tokens)
         cost = (
             round(usd_per_hour / (stats["output_tokens_per_s"] * 3600) * 1_000_000, 3)
             if usd_per_hour and stats["output_tokens_per_s"]
@@ -190,7 +195,7 @@ async def main() -> int:
         row = {
             "timestamp_utc": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
             "config": args.config,
-            "model": args.model,
+            "model": model,
             "instance_type": instance_type,
             "capacity_type": capacity,
             "usd_per_hour": usd_per_hour,

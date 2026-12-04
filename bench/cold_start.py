@@ -159,7 +159,7 @@ def image_pull_seconds(pod_name: str, image: str) -> float:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--warm", action="store_true", help="keep the GPU node; time a pod start only")
-    parser.add_argument("--model", default="qwen3-8b", help="served model name")
+    parser.add_argument("--model", help="served model name; default: the deployment's --served-model-name")
     args = parser.parse_args()
 
     api_key = os.environ.get("VLLM_API_KEY")
@@ -168,7 +168,14 @@ def main() -> int:
         return 1
 
     deployment = kget("deployment", DEPLOYMENT, "-n", NAMESPACE)
-    image = next(c["image"] for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "vllm")
+    container = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "vllm")
+    image = container["image"]
+    # Read from the spec rather than asked of vLLM, so no extra request lands in the timing.
+    if args.model is None:
+        names = [a.split("=", 1)[1] for a in container.get("args", []) if a.startswith("--served-model-name=")]
+        if not names:
+            sys.exit("no --served-model-name= in the vllm container's args; pass --model")
+        args.model = names[0]
 
     print("scaling vLLM to 0")
     scale(0)

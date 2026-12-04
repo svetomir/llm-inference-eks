@@ -32,6 +32,6 @@ Biggest saving first:
 
 ## Other findings from the same start
 
-- **KV cache:** 3.2 GiB after 15.3 GiB of weights at `--gpu-memory-utilization 0.90`: 18,944 tokens, so 2.3 requests at the full 8,192-token context. FP8 weights would free about 7.6 GB for KV cache.
+- **KV cache:** 2.6 GiB after 15.3 GiB of weights at `--gpu-memory-utilization 0.90`: 18,944 tokens, so 2.3 requests at the full 8,192-token context. FP8 weights (an 8.8 GiB checkpoint) would free about 6.5 GiB for KV cache.
 - **Decode speed:** a single stream decodes at about 16 tokens/s (`bench/smoke_test.py`). With one request, every token reads all 16.4 GB of weights, and the L4 moves about 300 GB/s, so the ceiling is about 18 tokens/s. Batching and quantization are the levers, not GPU compute.
 - **Sampling defaults:** the model's `generation_config.json` overrides vLLM's (temperature 0.6, top_p 0.95, top_k 20). Benchmarks set sampling explicitly.
