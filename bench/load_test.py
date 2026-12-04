@@ -246,9 +246,13 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
             "meets_slo": meets,
             "usd_per_1m_output_tokens": cost,
         }
-        print(f"  {stats['output_tokens_per_s']} tok/s, TTFT p50 {stats['ttft_p50_ms']} ms "
-              f"p95 {p95} ms, TPOT p50 {tpot} ms, ${cost} per 1M output tokens, "
-              f"{stats['failed']} failed, {'meets' if meets else 'misses'} the SLO", flush=True)
+        # The random sample's own load in the measured window, which can sit 15% off the
+        # nominal rate: the number to judge a configuration on (AGENTS.md).
+        delivered = stats["measured"] / stats["duration_s"] if stats["duration_s"] else 0.0
+        print(f"  delivered {delivered:.2f} requests/s, {stats['output_tokens_per_s']} tok/s, "
+              f"TTFT p50 {stats['ttft_p50_ms']} ms p95 {p95} ms, TPOT p50 {tpot} ms, "
+              f"${cost} per 1M output tokens, {stats['failed']} failed, "
+              f"{'meets' if meets else 'misses'} the SLO", flush=True)
         line = io.StringIO()
         csv.DictWriter(line, fieldnames=SLO_COLUMNS, lineterminator="").writerow(row)
         print(f"SLO,{line.getvalue()}", flush=True)

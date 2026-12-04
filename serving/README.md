@@ -101,7 +101,7 @@ sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/load-test.yaml | kubectl apply -f -
 ```
 
-SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.25 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
+SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.75 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
 
 ```bash
 kubectl -n serving delete job slo-test --ignore-not-found

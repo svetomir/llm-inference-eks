@@ -8,16 +8,19 @@ Each configuration gets three measurements:
 - **SLO test** (`bench/slo.csv`): requests arrive at random (Poisson) at rising rates.
 - **Quality check** (`bench/quality.csv`): GSM8K, whenever the math changes.
 
-The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. A configuration's result is the highest arrival rate that meets both, on a 0.25 requests/s grid. Its cost comes from that rate: every request returns 256 tokens, so $ per 1M output tokens = $0.8048 / (rate × 256 × 3,600) × 1,000,000, which is $0.873 divided by the rate. Every configuration sees the same random arrivals at a given rate (fixed seeds).
+The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. The test runs one random sample per nominal rate, 0.5 to 3.75 requests/s, and every configuration gets the same samples (fixed seeds). A sample's load in its measured window can land 15% off its nominal rate: the "2.75" sample delivers 2.44 requests/s, and the "3.0" sample 3.45, more than the "3.25" and "3.5" samples. So a configuration is judged on delivered load (`measured / duration_s` in `bench/slo.csv`): its result is the highest delivered load it served within the SLO, priced by that row's cost column. The lowest delivered load it failed brackets the result from above.
 
 ## Results so far
 
-| Configuration | Change | Highest rate within the SLO | $ per 1M output tokens | GSM8K |
-| --- | --- | --- | --- | --- |
-| `awq` | AWQ 4-bit weights, vLLM's default Marlin kernel (FP16 math) | 2.75 requests/s | **0.32** | 94.8% |
-| `fp8-triton` | FP8 weights, Triton kernel (FP8 math) | 2.5 requests/s (2.75 not run) | 0.35 | 94.4% |
-| `fp8` | FP8 weights, vLLM's default Marlin kernel (BF16 math) | 2.0 requests/s | 0.44 | 92.0% (2 runs) |
-| `baseline-bf16` | none | not run yet | | 93.8% (2 runs) |
+| Configuration | Change | Highest load within the SLO | Lowest load that missed | $ per 1M output tokens | GSM8K |
+| --- | --- | --- | --- | --- | --- |
+| `awq-kv-fp8` | AWQ plus an FP8 KV cache | 3.45 requests/s | 3.69 | **0.25** | 94.8% |
+| `awq` | AWQ 4-bit weights, vLLM's default Marlin kernel (FP16 math) | 2.44 requests/s | 3.45 | 0.36 | 94.8% |
+| `fp8-triton` | FP8 weights, Triton kernel (FP8 math) | 2.38 requests/s | 3.45 | 0.37 | 94.4% |
+| `fp8` | FP8 weights, vLLM's default Marlin kernel (BF16 math) | 1.99 requests/s | 2.34 | 0.44 | 92.0% (2 runs) |
+| `baseline-bf16` | none | not run yet | | | 93.8% (2 runs) |
+
+No sample delivers between 2.44 and 3.34 requests/s, so `awq` and `fp8-triton` can't be told apart on capacity; at the same load, AWQ's time per output token is lower.
 
 ## Why the SLO uses random arrivals
 
@@ -40,7 +43,7 @@ Qwen's [Qwen3-8B-FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8): FP8 weights in 
 - **Decoding is 1.8× faster.** Each token reads about 8.2 GB of weights instead of 15.1 GB.
 - **Prefill is about 20% slower,** about 2,460 prompt tokens/s against 3,100. Marlin pays for widening the weights at prefill's large batch sizes. The burst arithmetic still holds: 16 × 394 / 2,460 = 2.56 s, and 64 × 394 / 2,460 = 10.2 s against 10.4 s measured.
 - **Concurrency 64 no longer queues for KV cache,** so its cost halves, to $0.36.
-- **SLO test: meets the SLO up to 2.0 requests/s, $0.44 per 1M output tokens.** At 2.25 it misses on time per output token, 145 ms, while TTFT p95 is still 1.0 s. Near capacity more requests run at once, and Marlin's BF16 math makes each step slower.
+- **SLO test: within the SLO up to 1.99 requests/s delivered, $0.44 per 1M output tokens.** At 2.34 to 2.38 delivered it misses on time per output token, about 145 ms, while TTFT p95 is still 1.0 s. Near capacity more requests run at once, and Marlin's BF16 math makes each step slower.
 - **Quality: 91.6% and 92.4% on GSM8K in two runs,** against BF16's 94.4% and 93.2%. Only 4 problems are right in both BF16 runs and wrong in both Marlin runs, and 1 goes the other way (p = 0.38): no measurable loss.
 
 ## FP8 math with Triton (`fp8-triton`)
@@ -59,7 +62,7 @@ The same checkpoint with `--linear-backend=triton`. vLLM selected `TritonFp8Bloc
 - **Decoding is 19% slower than Marlin at concurrency 1** (40.3 against 33.9 ms), not the 3× that per-kernel timings on an L4 suggested: the matrix multiplies are only part of each step. At 32 they match, and at 64 Triton is faster, as compute takes a larger share of each step.
 - **Weight-only FP8 suits memory-bound work, FP8 math suits compute-bound work.** Marlin wins at low concurrency, where decoding waits on memory. Triton wins on prefill and large batches.
 - **Quality: 94.4% on GSM8K,** the same as BF16's first run: 3 problems lost and 3 gained against it (p = 1.00). Quantizing activations to FP8 cost nothing measurable. Against Marlin's first run it looked better (1 lost, 8 gained, p = 0.04), but Marlin's second run erased that: single runs flip 5 or 6 problems by chance.
-- **SLO test: meets the SLO up to 2.5 requests/s, $0.35 per 1M output tokens,** against Marlin's 2.0. From 0.5 to 2.5 requests/s, TTFT p95 stays between 263 and 484 ms (Marlin: 384 to 730 ms), while time per output token rises from 43 to 71 ms. At 2.25 and 2.5, where Marlin's time per token jumps to 145 ms, Triton holds 71 to 74 ms. At 3 requests/s, just past the 2.9 per second the sweep peaked at, the queue grows: TTFT p95 8.7 s and 141 ms per token. With spread-out arrivals TTFT stays far under 2 s until the server runs out of throughput, so the SLO comes down to capacity.
+- **SLO test: within the SLO up to 2.38 requests/s delivered, $0.37 per 1M output tokens,** against Marlin's 1.99. Up to there, TTFT p95 stays between 263 and 484 ms (Marlin: 384 to 730 ms), while time per output token rises from 43 to 74 ms. At 2.34 to 2.38 delivered, where Marlin's time per token jumps to 145 ms, Triton holds 71 to 74 ms. At 3.45 delivered, past the 2.9 per second the sweep peaked at, the queue grows: TTFT p95 8.7 s and 141 ms per token. With spread-out arrivals TTFT stays far under 2 s until the server runs out of throughput, so the SLO comes down to capacity.
 
 ## AWQ 4-bit weights (`awq`)
 
@@ -76,7 +79,24 @@ Qwen's [Qwen3-8B-AWQ](https://huggingface.co/Qwen/Qwen3-8B-AWQ): 4-bit weights i
 - **Decoding is 1.9× faster than FP8 Triton at concurrency 1,** 46.2 tokens/s: each token reads about 4.9 GB.
 - **Prefill runs at about 3,200 prompt tokens/s,** a little faster than BF16 and behind Triton's 4,150, so burst TTFT falls between the two.
 - **The highest throughput of any configuration:** 3.10 requests/s at concurrency 64.
-- **SLO test: meets the SLO up to 2.75 requests/s, $0.32 per 1M output tokens.** At 2.75, TTFT p95 is 500 ms and time per output token 48.5 ms; at 3.0 both collapse (10.3 s and 194 ms). At 2.5, where FP8 Triton spent 71 ms per token, AWQ spends 49.
-- **The KV cache isn't what limits it.** At 2.75 requests/s about 35 requests are in flight (2.75 per second × about 12.6 s each), filling about a fifth of the KV cache. Capacity is set by how long each decode step takes, so a larger KV cache (`--kv-cache-memory`) wouldn't raise it.
+- **SLO test: within the SLO up to 2.44 requests/s delivered, $0.36 per 1M output tokens.** There, TTFT p95 is 500 ms and time per output token 48.5 ms; at 3.45 delivered both collapse (10.3 s and 194 ms). At the same loads where FP8 Triton spent 71 to 74 ms per token, AWQ spends 49.
+- **The KV cache isn't what limits it.** At 2.44 requests/s about 31 requests are in flight (2.44 per second × about 12.6 s each), filling under a fifth of the KV cache. Capacity is set by how long each decode step takes, so a larger KV cache (`--kv-cache-memory`) wouldn't raise it.
 - **Quality: 94.8% on GSM8K,** 6 problems lost and 10 gained against BF16 (p = 0.45): no measurable loss on this benchmark. Losses from 4-bit weights tend to show first on harder or long-context tasks, which this check doesn't cover.
 - Rates 1.5 and up come from a second run. A quality check overlapped the first run at 1.5 and 1.75 requests/s, and that run's log was lost before the higher rates were saved. Each rate replays the same arrivals from its seed.
+
+## AWQ with an FP8 KV cache (`awq-kv-fp8`)
+
+AWQ plus `--kv-cache-dtype=fp8`: the KV cache is stored in FP8 (e4m3) without calibrated scales, which halves the bytes attention reads each decode step. vLLM switched attention to FlashInfer (FP16 queries, FP8 cache) and fit 165,888 tokens, 1.9× AWQ's 88,064. The backend switch means this run may change two things; the gain's pattern below fits the cache, not the backend.
+
+| Concurrency | Output tokens/s, AWQ → + FP8 KV | Time per output token p50 | $ per 1M output tokens |
+| --- | --- | --- | --- |
+| 1 | 46.2 → 46.4 | 21.2 → 21.1 ms | 4.84 → 4.82 |
+| 4 | 140.9 → 144.1 | 22.3 → 21.8 ms | 1.59 → 1.55 |
+| 16 | 464.5 → 503.3 | 29.3 → 26.7 ms | 0.48 → 0.44 |
+| 32 | 654.9 → 732.9 | 41.3 → 36.3 ms | 0.34 → 0.31 |
+| 64 | 794.5 → 908.4 | 72.1 → 62.2 ms | 0.28 → 0.25 |
+
+- **The gain grows with concurrency:** none at 1, 8% at 16, 14% at 64. One request reads little KV cache; at the knee, about 30 requests of about 520 tokens read about 2.6 GB of it per step, beside 4.9 GB of weights.
+- **Prefill is unchanged:** TTFT p95 at concurrency 16 went from 1.94 to 1.90 s.
+- **SLO test: within the SLO up to 3.45 requests/s delivered, $0.25 per 1M output tokens,** against AWQ's 2.44. It misses at 3.69 delivered, on time per output token (144 ms; TTFT p95 is still 949 ms), so its limit lies between 3.45 and 3.69: $0.24 to $0.25. This run tested from the "2.5" sample up; AWQ passed everything below that with room to spare.
+- **Quality: 94.8% on GSM8K,** the same as AWQ: 6 problems lost and 10 gained against BF16 (p = 0.45). Three answers hit the 1,024-token limit, against none for AWQ, but none of them loops: they are long re-checks of three problems AWQ also got wrong, at 459 to 944 tokens. Median answer length is unchanged (297 tokens against 303).
