@@ -131,3 +131,9 @@ Karpenter removes the node about 5 minutes later.
 - **Thinking mode:** Qwen3 reasons in `<think>` blocks by default. Clients turn it off per request with `chat_template_kwargs: {"enable_thinking": false}`, as both scripts do.
 - **Context:** `--max-model-len=8192`, which leaves room for KV cache next to about 16 GB of weights on the 24 GB L4.
 - **Another model:** run the sync job with a new `MODEL` and job name, then change the S3 path in `fetch-weights` and `--model` and `--served-model-name` in `vllm/deployment.yaml`.
+- **Applying a change:** Argo CD polls Git every few minutes, so a pushed change to `vllm/` can sit unapplied for a while. Ask it to re-read Git right away, then check that the vLLM pod restarted before benchmarking:
+
+  ```bash
+  kubectl -n argocd annotate application serving \
+    argocd.argoproj.io/refresh=normal --overwrite
+  ```
