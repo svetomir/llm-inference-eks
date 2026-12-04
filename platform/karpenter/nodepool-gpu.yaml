@@ -23,6 +23,12 @@ spec:
         - key: karpenter.k8s.aws/instance-gpu-count
           operator: In
           values: ["1"]
+        # Same L4 in every size; bigger sizes only add CPU and memory. Without this,
+        # Karpenter took a g6.4xlarge (1.6x the xlarge price) when smaller sizes had no
+        # capacity. Better a pending pod than a silently pricier benchmark.
+        - key: karpenter.k8s.aws/instance-size
+          operator: In
+          values: ["xlarge", "2xlarge"]
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]

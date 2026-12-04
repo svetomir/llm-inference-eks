@@ -1,0 +1,140 @@
+# One vLLM replica on one L4, serving Qwen3-8B (BF16) through the OpenAI-compatible API.
+# Startup, in order (each stage is timed by bench/cold_start.py):
+#   1. Karpenter launches a g6 node for the pending pod.
+#   2. fetch-weights copies the model from S3 to local NVMe (instanceStorePolicy RAID0).
+#   3. The kubelet pulls the vLLM image.
+#   4. vLLM loads the weights onto the GPU, builds CUDA graphs, then reports healthy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm
+  namespace: serving
+  labels:
+    app: vllm
+spec:
+  # Zero in Git, so a bootstrap never starts a GPU node by itself. Scale up by hand
+  # (serving/README.md); Argo CD ignores replicas (platform/apps/templates/serving.yaml).
+  replicas: 0
+  # One GPU per node: a rolling update would need a second GPU for the new pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vllm
+  template:
+    metadata:
+      labels:
+        app: vllm
+    spec:
+      serviceAccountName: vllm
+      # Kubernetes injects env vars for every Service in the namespace, so the vllm
+      # Service becomes VLLM_PORT=tcp://<ip>:8000, which vLLM reads as its own setting
+      # and refuses to start. Pods find services through DNS; skip the injection.
+      enableServiceLinks: false
+      nodeSelector:
+        pool: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      initContainers:
+        # AWS CLI v2 rather than s5cmd: s5cmd 2.3.0's AWS SDK refuses Pod Identity's
+        # credential endpoint (169.254.170.23) and finds no credentials. The CLI's CRT
+        # transfer client (aws-cli-config.yaml) downloads parts in parallel.
+        - name: fetch-weights
+          image: amazon/aws-cli:2.43.2
+          args:
+            - s3
+            - cp
+            - --recursive
+            - --only-show-errors
+            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B/
+            - /models/Qwen/Qwen3-8B/
+          env:
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_CONFIG_FILE
+              value: /etc/aws/config
+          # The CRT client buffers many parts in memory; at a 2 Gi limit it was
+          # OOMKilled. Init containers run before vLLM, so this doesn't add to the
+          # pod's reservation, which is the larger of the two.
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 8Gi
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: aws-cli-config
+              mountPath: /etc/aws
+              readOnly: true
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.34.0
+          # The image's entrypoint is `vllm serve`; the model path is its first argument.
+          args:
+            - /models/Qwen/Qwen3-8B
+            - --served-model-name=qwen3-8b
+            # 8k tokens leaves room for KV cache next to ~16 GB of BF16 weights.
+            - --max-model-len=8192
+            - --gpu-memory-utilization=0.90
+            - --port=8000
+          env:
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+            # Weights are local; never call Hugging Face.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8000
+          # /health doesn't need the API key. Loading can take minutes; the startup probe
+          # allows 15 before the kubelet restarts the container.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            # Sized to fit a g6.xlarge (4 vCPU, 16 GiB) after system daemons.
+            requests:
+              cpu: "3"
+              memory: 12Gi
+              nvidia.com/gpu: 1
+            limits:
+              memory: 14Gi
+              nvidia.com/gpu: 1
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: 40Gi
+        - name: aws-cli-config
+          configMap:
+            name: aws-cli-config
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi

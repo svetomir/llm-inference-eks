@@ -21,6 +21,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `nvidia-device-plugin` | `https://nvidia.github.io/k8s-device-plugin` | 0.20.2 | 0 |
 | `karpenter` | `oci://public.ecr.aws/karpenter/karpenter` | 1.15.3 | 1 |
 | `karpenter-nodepools` | `platform/karpenter/` in this repo | the tracked revision | 2 |
+| `serving` | `serving/vllm/` in this repo (runbook in `serving/README.md`) | the tracked revision | 3 |
 
 ESO 2.15 (chart `external-secrets` 2.15.0) and Argo CD 3.6 (chart `argo-cd` 10.20.4) run on the system nodes.
 
@@ -29,9 +30,9 @@ ESO 2.15 (chart `external-secrets` 2.15.0) and Argo CD 3.6 (chart `argo-cd` 10.2
 | NodePool | Instances | Capacity | Limits | Taint |
 | --- | --- | --- | --- | --- |
 | `cpu` | Graviton c, m, r, generation 7 or later | spot, then on-demand | 16 vCPU, 64 GiB | none |
-| `gpu` | g6 with 1 GPU (NVIDIA L4) | on-demand until the G spot quota is approved | 16 vCPU, 2 GPUs | `nvidia.com/gpu` |
+| `gpu` | g6.xlarge or g6.2xlarge, 1 GPU (NVIDIA L4) | on-demand until the G spot quota is approved | 16 vCPU, 2 GPUs | `nvidia.com/gpu` |
 
-GPU nodes run the EKS AL2023 NVIDIA AMI (driver and container toolkit); the device plugin advertises their GPUs as `nvidia.com/gpu`. Both node classes pin `al2023@v20261119`.
+GPU nodes run the EKS AL2023 NVIDIA AMI (driver and container toolkit); the device plugin advertises their GPUs as `nvidia.com/gpu`. Their local NVMe disks are striped (`instanceStorePolicy: RAID0`) and hold container images and emptyDir volumes, including the model weights. Both node classes pin `al2023@v20261119`.
 
 ## Once per laptop
 

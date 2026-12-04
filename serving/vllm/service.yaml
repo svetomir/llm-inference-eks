@@ -1,0 +1,15 @@
+# In-cluster only. Reach it with kubectl port-forward (see serving/README.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm
+  namespace: serving
+  labels:
+    app: vllm
+spec:
+  selector:
+    app: vllm
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

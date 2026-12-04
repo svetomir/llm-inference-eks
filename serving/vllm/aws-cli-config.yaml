@@ -1,0 +1,12 @@
+# AWS CLI config for the fetch-weights init container. The CRT transfer client splits
+# each file into parts and downloads them in parallel, close to the node's line rate.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-cli-config
+  namespace: serving
+data:
+  config: |
+    [default]
+    s3 =
+      preferred_transfer_client = crt

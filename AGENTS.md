@@ -4,18 +4,22 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 1 in progress. `infra/bootstrap` is applied. `infra/cluster` passed a test session on 2026-12-03: apply, then kubectl over Tailscale to the private endpoint. `platform/` (PR on branch `platform`) bootstrapped the same day: ESO synced Argo CD's credential, and all apps reached Synced and Healthy. Still to do: the GPU smoke test (`platform/tests/`), then merge. The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`. Weekend 3 (observability and a baseline benchmark) is next.
+
+Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
+
+The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
 
 ## Layout
 
 | Path | Holds |
 | --- | --- |
-| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the Tailscale secret. Kept between sessions. |
-| `infra/cluster/` | Terraform for VPC, EKS, Karpenter and IAM. Destroyed after every session. |
+| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the model bucket, and empty Secrets Manager secrets (Tailscale, Argo CD's GitHub App, vLLM API key). Kept between sessions. |
+| `infra/cluster/` | Terraform for VPC, EKS, the Tailscale router, and the AWS side of Karpenter, ESO and serving (IAM, Pod Identity). Destroyed after every session. |
 | `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
-| `serving/` | vLLM deployment values and manifests. |
-| `bench/` | Load-test scripts, prompt sets and `results.csv`. |
+| `serving/` | vLLM on one GPU (`vllm/`, synced by Argo CD; 0 replicas in Git, scaled by hand) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3). Runbook in `serving/README.md`. |
+| `bench/` | Python scripts run with `uv run`: `smoke_test.py`, `cold_start.py` (appends to `cold_start.csv`), and later load tests, prompt sets and `results.csv`. |
 | `docs/` | Write-up, runbook and architecture notes. |
 | `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
@@ -47,7 +51,7 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 - Tag every resource `project=llm-inference` through the provider's `default_tags`.
 - The EKS API endpoint is private. kubectl reaches it over Tailscale, through the subnet router in `infra/cluster/tailscale.tf`. Never make the endpoint public to work around a broken route.
 - System nodes are Graviton (`t4g`, arm64). Anything that runs on them needs an arm64 or multi-arch image.
-- GPU nodes are the g6 family (NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them unless asked.
+- GPU nodes are g6.xlarge or g6.2xlarge (one NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them or widen the sizes unless asked.
 - Spot first with on-demand fallback, once the spot quota is approved.
 
 ### Public repo hygiene
@@ -59,8 +63,10 @@ This repo will be public.
 
 ### Benchmarks
 
+- Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
+- Record the GPU instance type and capacity type with every run; cost per token depends on them.
 - Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64.
-- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Never edit past rows.
+- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`. Never edit past rows in either.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
 ### Scope
