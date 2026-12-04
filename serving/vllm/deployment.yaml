@@ -86,6 +86,9 @@ spec:
             # every variant so runs stay comparable.
             - --max-model-len=8192
             - --gpu-memory-utilization=0.90
+            # KV cache in FP8: half the bytes each decode step reads for attention, which
+            # near capacity is about a third of all it reads (docs/optimizations.md).
+            - --kv-cache-dtype=fp8
             - --port=8000
           env:
             - name: VLLM_API_KEY
