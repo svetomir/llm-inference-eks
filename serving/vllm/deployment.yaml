@@ -27,6 +27,10 @@ spec:
         app: vllm
     spec:
       serviceAccountName: vllm
+      # Kubernetes injects env vars for every Service in the namespace, so the vllm
+      # Service becomes VLLM_PORT=tcp://<ip>:8000, which vLLM reads as its own setting
+      # and refuses to start. Pods find services through DNS; skip the injection.
+      enableServiceLinks: false
       nodeSelector:
         pool: gpu
       tolerations:
