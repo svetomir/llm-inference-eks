@@ -51,12 +51,15 @@ spec:
               value: us-east-1
             - name: AWS_CONFIG_FILE
               value: /etc/aws/config
+          # The CRT client buffers many parts in memory; at a 2 Gi limit it was
+          # OOMKilled. Init containers run before vLLM, so this doesn't add to the
+          # pod's reservation, which is the larger of the two.
           resources:
             requests:
               cpu: "2"
-              memory: 1Gi
+              memory: 4Gi
             limits:
-              memory: 2Gi
+              memory: 8Gi
           volumeMounts:
             - name: models
               mountPath: /models
