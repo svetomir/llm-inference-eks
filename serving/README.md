@@ -79,11 +79,12 @@ kubectl -n serving create configmap load-test-script \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n serving delete job load-test --ignore-not-found
 kubectl apply -f serving/jobs/load-test.yaml
-kubectl -n serving logs -f job/load-test \
-  --pod-running-timeout=5m | tee /tmp/load-test.log
+kubectl -n serving wait pod -l job-name=load-test \
+  --for=condition=Ready --timeout=5m
+kubectl -n serving logs -f job/load-test | tee /tmp/load-test.log
 ```
 
-Keep the log as it streams: once the job ends, Karpenter can remove its `cpu` node within a minute (`consolidateAfter: 1m`), and the pod's logs go with it. Append its rows to `bench/results.csv` from the saved copy:
+Wait for the pod first: `logs -f` on a pod that's still `ContainerCreating` (a new `cpu` node pulling the image) exits at once with nothing saved. Keep the log as it streams, and leave that command running until it returns: once the job ends, Karpenter can remove its `cpu` node within a minute (`consolidateAfter: 1m`), and the pod's logs go with it. Watch from another terminal with `tail -f /tmp/load-test.log`. Append its rows to `bench/results.csv` from the saved copy:
 
 ```bash
 grep '^RESULT,' /tmp/load-test.log \
@@ -103,8 +104,9 @@ SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising
 kubectl -n serving delete job slo-test --ignore-not-found
 sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/slo-test.yaml | kubectl apply -f -
-kubectl -n serving logs -f job/slo-test \
-  --pod-running-timeout=5m | tee /tmp/slo-test.log
+kubectl -n serving wait pod -l job-name=slo-test \
+  --for=condition=Ready --timeout=5m
+kubectl -n serving logs -f job/slo-test | tee /tmp/slo-test.log
 grep '^SLO,' /tmp/slo-test.log \
   | cut -d, -f2- >> bench/slo.csv
 ```

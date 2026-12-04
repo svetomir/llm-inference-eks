@@ -8,7 +8,7 @@ Each configuration gets three measurements:
 - **SLO test** (`bench/slo.csv`): requests arrive at random (Poisson) at rising rates.
 - **Quality check** (`bench/quality.csv`): GSM8K, whenever the math changes.
 
-The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. A configuration's result is its $ per 1M output tokens at the highest arrival rate that meets both.
+The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. A configuration's result is the highest arrival rate that meets both, on a 0.25 requests/s grid. Its cost comes from that rate: every request returns 256 tokens, so $ per 1M output tokens = $0.8048 / (rate × 256 × 3,600) × 1,000,000, which is $0.873 divided by the rate. Every configuration sees the same random arrivals at a given rate (fixed seeds).
 
 ## Why the SLO uses random arrivals
 
@@ -32,3 +32,21 @@ Qwen's [Qwen3-8B-FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8): FP8 weights in 
 - **Prefill is about 20% slower,** about 2,460 prompt tokens/s against 3,100. Marlin pays for widening the weights at prefill's large batch sizes. The burst arithmetic still holds: 16 × 394 / 2,460 = 2.56 s, and 64 × 394 / 2,460 = 10.2 s against 10.4 s measured.
 - **Concurrency 64 no longer queues for KV cache,** so its cost halves, to $0.36.
 - **Quality:** 91.6% on GSM8K against BF16's 94.4% and 93.2%. Against BF16 it lost 6 problems and gained 2, McNemar p = 0.29: no measurable loss.
+
+## FP8 math with Triton (`fp8-triton`)
+
+The same checkpoint with `--linear-backend=triton`. vLLM selected `TritonFp8BlockScaledMMKernel`, which quantizes activations to FP8 too and runs on the L4's FP8 tensor cores. The KV cache grew slightly, to 65,536 tokens, probably because Marlin's repacked weight copy is gone.
+
+| Concurrency | Output tokens/s, Marlin → Triton | TTFT p95 | Time per output token p50 | $ per 1M output tokens |
+| --- | --- | --- | --- | --- |
+| 1 | 29.0 → 24.6 | 187 → 118 ms | 33.9 → 40.3 ms | 7.71 → 9.09 |
+| 4 | 90.1 → 80.0 | 670 → 414 ms | 35.1 → 40.6 ms | 2.48 → 2.79 |
+| 16 | 323.3 → 314.2 | 2.56 → 1.49 s | 42.7 → 47.0 ms | 0.69 → 0.71 |
+| 32 | 484.3 → 512.1 | 5.19 → 3.06 s | 56.1 → 56.5 ms | 0.46 → 0.44 |
+| 64 | 628.8 → 748.8 | 10.4 → 6.07 s | 90.8 → 78.7 ms | 0.36 → 0.30 |
+
+- **Prefill runs at about 4,150 prompt tokens/s:** 1.34× BF16 and 1.69× Marlin. The burst arithmetic holds at 16, 32 and 64. It falls short of the tensor cores' 2× over BF16, probably because vLLM has no tuned Triton configs for the L4, and attention and the output layer stay in BF16.
+- **Decoding is 19% slower than Marlin at concurrency 1** (40.3 against 33.9 ms), not the 3× that per-kernel timings on an L4 suggested: the matrix multiplies are only part of each step. At 32 they match, and at 64 Triton is faster, as compute takes a larger share of each step.
+- **Weight-only FP8 suits memory-bound work, FP8 math suits compute-bound work.** Marlin wins at low concurrency, where decoding waits on memory. Triton wins on prefill and large batches.
+- **Quality: 94.4% on GSM8K,** the same as BF16's first run: 3 problems lost and 3 gained against it (p = 1.00). Quantizing activations to FP8 cost nothing measurable. Marlin did worse against both: 9 lost and 2 gained against BF16 (p = 0.07), and 1 lost and 8 gained against Triton (p = 0.04). That gap is borderline, one of several comparisons, and the opposite of what activation quantization should do, so Marlin's quality check is repeated before it counts.
+- **SLO test: meets the SLO up to 2.5 requests/s, $0.35 per 1M output tokens.** From 0.5 to 2.5 requests/s, TTFT p95 stays between 263 and 484 ms while time per output token rises from 43 to 71 ms. At 3 requests/s, just past the 2.9 per second the sweep peaked at, the queue grows: TTFT p95 8.7 s and 141 ms per token. With spread-out arrivals TTFT stays far under 2 s until the server runs out of throughput, so the SLO comes down to capacity.

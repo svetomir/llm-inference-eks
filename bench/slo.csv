@@ -1,1 +1,11 @@
 timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,rate_per_s,requests,measured,failed,prompt_tokens,output_tokens,duration_s,output_tokens_per_s,ttft_p50_ms,ttft_p95_ms,tpot_p50_ms,tpot_p95_ms,meets_slo,usd_per_1m_output_tokens
+2026-12-04T15:59:54Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,0.5,60,50,0,394,12800,97.3,131.6,197,263,42.9,43.5,True,1.699
+2026-12-04T16:02:00Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,0.75,90,65,0,394,16640,84.5,196.9,202,289,45.3,48.3,True,1.135
+2026-12-04T16:04:26Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,1.0,120,98,0,394,25088,105.1,238.6,203,281,47.3,49.6,True,0.937
+2026-12-04T16:06:40Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,1.25,150,119,0,394,30464,92.5,329.3,219,308,50.8,57.5,True,0.679
+2026-12-04T16:08:48Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,1.5,180,146,0,394,37376,85.9,435.3,232,384,56.9,60.3,True,0.514
+2026-12-04T16:10:57Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,1.75,210,173,0,394,44288,86.9,509.5,244,362,59.5,69.2,True,0.439
+2026-12-04T16:13:12Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,2.0,240,174,0,394,44544,92.4,482.1,234,411,58.6,66.4,True,0.464
+2026-12-04T16:15:18Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,2.25,270,201,0,394,51456,84.6,608.3,293,484,73.5,81.1,True,0.368
+2026-12-04T16:17:37Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,2.5,300,228,0,394,58368,97.6,598.0,270,440,71.3,82.0,True,0.374
+2026-12-04T16:19:48Z,fp8-triton,qwen3-8b-fp8,g6.xlarge,on-demand,0.8047993476600648,3.0,360,275,0,394,70400,79.6,884.2,2186,8668,140.8,154.9,False,0.253
