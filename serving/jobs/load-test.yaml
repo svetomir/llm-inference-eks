@@ -1,0 +1,46 @@
+# Runs bench/load_test.py against vLLM from inside the cluster, so laptop and Tailscale
+# latency stay out of the numbers. Applied by hand (serving/README.md): the script comes
+# from a ConfigMap created from bench/load_test.py, so the repo file is the only copy.
+# Runs on a Graviton node from the cpu NodePool, off the GPU node.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-test
+  namespace: serving
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        pool: cpu
+      containers:
+        - name: load-test
+          image: python:3.12-slim
+          env:
+            - name: CONFIG
+              value: baseline-bf16
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+          command: ["bash", "-euo", "pipefail", "-c"]
+          args:
+            - |
+              pip install --quiet --no-cache-dir "openai>=1.50"
+              python /bench/load_test.py --config "$CONFIG"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: script
+              mountPath: /bench
+      volumes:
+        - name: script
+          configMap:
+            name: load-test-script

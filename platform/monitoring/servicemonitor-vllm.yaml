@@ -1,0 +1,15 @@
+# Scrapes vLLM's /metrics (TTFT, inter-token latency, queue, KV cache, token counters).
+# /metrics isn't behind --api-key, which only guards the /v1 API.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm
+  namespace: serving
+spec:
+  selector:
+    matchLabels:
+      app: vllm
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

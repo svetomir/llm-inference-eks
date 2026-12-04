@@ -4,7 +4,9 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`. Weekend 3 (observability and a baseline benchmark) is next.
+Weekend 3 is done (2026-12-04). Prometheus, Grafana, the DCGM exporter and OpenCost run from `platform/`, and the **vLLM serving** dashboard shows latency, queue, KV cache, GPU and $ per 1M output tokens. The BF16 baseline is in `bench/results.csv` and `docs/baseline.md`: $1.07 per 1M output tokens at concurrency 16 (2 s p95 TTFT), and a KV-cache wall near 29 concurrent requests. Weekend 4 (optimizations) is next.
+
+Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`.
 
 Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
 
@@ -19,7 +21,7 @@ The spot quota for G instances is pending with AWS, so GPU nodes run on-demand u
 | `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
 | `serving/` | vLLM on one GPU (`vllm/`, synced by Argo CD; 0 replicas in Git, scaled by hand) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3). Runbook in `serving/README.md`. |
-| `bench/` | Python scripts run with `uv run`: `smoke_test.py`, `cold_start.py` (appends to `cold_start.csv`), and later load tests, prompt sets and `results.csv`. |
+| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), and `load_test.py` (in the cluster via `serving/jobs/load-test.yaml`; rows go to `results.csv`). |
 | `docs/` | Write-up, runbook and architecture notes. |
 | `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
@@ -65,7 +67,7 @@ This repo will be public.
 
 - Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
 - Record the GPU instance type and capacity type with every run; cost per token depends on them.
-- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64.
+- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64. `bench/load_test.py` does this: fixed seeded prompts of ~400 tokens (394 measured), 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
 - Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`. Never edit past rows in either.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
