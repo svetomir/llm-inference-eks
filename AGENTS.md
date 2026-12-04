@@ -19,7 +19,7 @@ The spot quota for G instances is pending with AWS, so GPU nodes run on-demand u
 | `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
 | `serving/` | vLLM on one GPU (`vllm/`, synced by Argo CD; 0 replicas in Git, scaled by hand) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3). Runbook in `serving/README.md`. |
-| `bench/` | Python scripts run with `uv run`: `smoke_test.py`, `cold_start.py` (appends to `cold_start.csv`), and later load tests, prompt sets and `results.csv`. |
+| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), and `load_test.py` (in the cluster via `serving/jobs/load-test.yaml`; rows go to `results.csv`). |
 | `docs/` | Write-up, runbook and architecture notes. |
 | `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
@@ -65,7 +65,7 @@ This repo will be public.
 
 - Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
 - Record the GPU instance type and capacity type with every run; cost per token depends on them.
-- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64.
+- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64. `bench/load_test.py` does this: fixed seeded prompts of ~512 tokens, 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
 - Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`. Never edit past rows in either.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 

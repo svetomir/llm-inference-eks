@@ -1,0 +1,41 @@
+# Per-node and per-pod cost. On-demand prices come from AWS's public pricing API, so no
+# credentials. Spot prices would need the EC2 spot data feed; GPU nodes are on-demand
+# until the spot quota is approved. Its node_total_hourly_cost metric feeds the
+# $ per 1M tokens panel and bench/load_test.py.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opencost
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: default
+  source:
+    repoURL: https://opencost.github.io/opencost-helm-chart
+    chart: opencost
+    targetRevision: 2.5.33
+    helm:
+      valuesObject:
+        opencost:
+          nodeSelector:
+            pool: cpu
+          exporter:
+            defaultClusterId: "{{ .Values.clusterName }}"
+          prometheus:
+            internal:
+              serviceName: kps-prometheus
+              namespaceName: monitoring
+              port: 9090
+          metrics:
+            serviceMonitor:
+              enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: opencost
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

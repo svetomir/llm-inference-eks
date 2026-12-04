@@ -1,0 +1,209 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["openai>=1.50"]
+# ///
+"""Load test for vLLM: a fixed synthetic prompt set at several concurrency levels.
+
+At each level it keeps N streaming completion requests in flight until the level's
+requests are done. Every request has a ~512-token prompt and generates exactly 256
+tokens (ignore_eos), so runs are comparable. Prompts are random words from a fixed
+seed: the same set every run, and no two share a prefix, so prefix caching can't
+inflate the numbers.
+
+Measured on the client: time to first token, time per output token, request and
+output-token throughput. Cost per 1M output tokens = price per hour of the GPU node
+vLLM runs on / output tokens per hour x 1,000,000, with the price from OpenCost
+(through Prometheus).
+
+Runs in the cluster as serving/jobs/load-test.yaml (see serving/README.md). Prints
+one RESULT line per level, in bench/results.csv's column order.
+"""
+
+import argparse
+import asyncio
+import csv
+import io
+import json
+import math
+import os
+import random
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+from openai import AsyncOpenAI
+
+COLUMNS = [
+    "timestamp_utc", "config", "model", "instance_type", "capacity_type", "usd_per_hour",
+    "concurrency", "requests", "failed", "prompt_tokens", "output_tokens", "duration_s",
+    "requests_per_s", "output_tokens_per_s", "ttft_p50_ms", "ttft_p95_ms", "tpot_p50_ms",
+    "usd_per_1m_output_tokens",
+]
+
+WORDS = (
+    "time year people way day man thing woman life child world school state family "
+    "student group country problem hand part place case week company system program "
+    "question work government number night point home water room mother area money "
+    "story fact month lot right study book eye job word business issue side kind head "
+    "house service friend father power hour game line end member law car city community "
+    "name president team minute idea kid body information back parent face others level "
+    "office door health person art war history party result change morning reason "
+    "research girl guy moment air teacher force education foot boy age policy process "
+    "music market sense nation plan college interest death experience effect use class "
+    "control care field development role effort rate heart drug show leader light voice"
+).split()
+
+
+def make_prompts(count: int, words: int, seed: int) -> list[str]:
+    rng = random.Random(seed)
+    return [
+        "Continue this text: " + " ".join(rng.choice(WORDS) for _ in range(words))
+        for _ in range(count)
+    ]
+
+
+def percentile(values: list[float], pct: float) -> float | None:
+    """Nearest-rank percentile."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(pct / 100 * len(ordered)) - 1)]
+
+
+def prometheus(url: str, query: str) -> list[dict]:
+    full = f"{url}/api/v1/query?{urllib.parse.urlencode({'query': query})}"
+    with urllib.request.urlopen(full, timeout=10) as response:
+        return json.load(response)["data"]["result"]
+
+
+def gpu_node_price(url: str) -> tuple[str, str, float | None]:
+    """(instance type, capacity type, $/hour) of the node vLLM runs on, from OpenCost."""
+    try:
+        pods = prometheus(url, 'kube_pod_info{namespace="serving", pod=~"vllm-.*"}')
+        node = pods[0]["metric"]["node"]
+        cost = prometheus(url, f'node_total_hourly_cost{{node="{node}"}}')[0]
+        spot = prometheus(url, f'kubecost_node_is_spot{{node="{node}"}}')
+        capacity = "spot" if spot and float(spot[0]["value"][1]) == 1 else "on-demand"
+        return cost["metric"].get("instance_type", "unknown"), capacity, float(cost["value"][1])
+    except Exception as error:  # noqa: BLE001 - cost is optional; latency results still count
+        print(f"warning: no node price from Prometheus ({error}); cost left blank", file=sys.stderr)
+        return "unknown", "unknown", None
+
+
+async def one_request(client: AsyncOpenAI, model: str, prompt: str, output_tokens: int):
+    start = time.perf_counter()
+    first = None
+    usage = None
+    stream = await client.completions.create(
+        model=model,
+        prompt=prompt,
+        max_tokens=output_tokens,
+        temperature=0.0,
+        stream=True,
+        stream_options={"include_usage": True},
+        extra_body={"ignore_eos": True},
+    )
+    async for chunk in stream:
+        if first is None and chunk.choices and chunk.choices[0].text:
+            first = time.perf_counter()
+        if chunk.usage:
+            usage = chunk.usage
+    return start, first, time.perf_counter(), usage
+
+
+async def run_level(client, model, prompts, concurrency, output_tokens) -> dict:
+    gate = asyncio.Semaphore(concurrency)
+    results = []
+
+    async def worker(prompt):
+        async with gate:
+            try:
+                results.append(await one_request(client, model, prompt, output_tokens))
+            except Exception as error:  # noqa: BLE001 - count failures, keep the run going
+                results.append(error)
+
+    began = time.perf_counter()
+    await asyncio.gather(*(worker(p) for p in prompts))
+    duration = time.perf_counter() - began
+
+    done = [r for r in results if not isinstance(r, Exception) and r[1] is not None and r[3]]
+    ttft = [(first - start) * 1000 for start, first, _, _ in done]
+    tpot = [
+        (end - first) * 1000 / (usage.completion_tokens - 1)
+        for _, first, end, usage in done
+        if usage.completion_tokens > 1
+    ]
+    output = sum(usage.completion_tokens for *_, usage in done)
+    prompt_tokens = [usage.prompt_tokens for *_, usage in done]
+    return {
+        "requests": len(prompts),
+        "failed": len(prompts) - len(done),
+        "prompt_tokens": round(sum(prompt_tokens) / len(prompt_tokens)) if prompt_tokens else None,
+        "output_tokens": output,
+        "duration_s": round(duration, 1),
+        "requests_per_s": round(len(done) / duration, 3),
+        "output_tokens_per_s": round(output / duration, 1),
+        "ttft_p50_ms": round(percentile(ttft, 50)) if ttft else None,
+        "ttft_p95_ms": round(percentile(ttft, 95)) if ttft else None,
+        "tpot_p50_ms": round(percentile(tpot, 50), 1) if tpot else None,
+    }
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--base-url", default="http://vllm.serving:8000/v1")
+    parser.add_argument("--model", default="qwen3-8b")
+    parser.add_argument("--config", default="baseline", help="label for this run, e.g. baseline-bf16")
+    parser.add_argument("--concurrency", default="1,4,16,64")
+    parser.add_argument("--prompt-words", type=int, default=390, help="about 512 prompt tokens")
+    parser.add_argument("--output-tokens", type=int, default=256)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")
+    args = parser.parse_args()
+
+    api_key = os.environ.get("VLLM_API_KEY")
+    if not api_key:
+        print("VLLM_API_KEY is not set.", file=sys.stderr)
+        return 1
+    client = AsyncOpenAI(base_url=args.base_url, api_key=api_key, timeout=600)
+    instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus)
+    print(f"target {args.base_url}, model {args.model}, node {instance_type} ({capacity}), "
+          f"${usd_per_hour}/h", flush=True)
+
+    print("warming up", flush=True)
+    await run_level(client, args.model, make_prompts(2, args.prompt_words, seed=0), 2, 16)
+
+    for concurrency in (int(c) for c in args.concurrency.split(",")):
+        count = max(10, 2 * concurrency)
+        prompts = make_prompts(count, args.prompt_words, seed=args.seed + concurrency)
+        print(f"concurrency {concurrency}: {count} requests", flush=True)
+        stats = await run_level(client, args.model, prompts, concurrency, args.output_tokens)
+        cost = (
+            round(usd_per_hour / (stats["output_tokens_per_s"] * 3600) * 1_000_000, 3)
+            if usd_per_hour and stats["output_tokens_per_s"]
+            else None
+        )
+        row = {
+            "timestamp_utc": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+            "config": args.config,
+            "model": args.model,
+            "instance_type": instance_type,
+            "capacity_type": capacity,
+            "usd_per_hour": usd_per_hour,
+            "concurrency": concurrency,
+            **stats,
+            "usd_per_1m_output_tokens": cost,
+        }
+        print(f"  {stats['output_tokens_per_s']} tok/s, TTFT p50 {stats['ttft_p50_ms']} ms "
+              f"p95 {stats['ttft_p95_ms']} ms, TPOT p50 {stats['tpot_p50_ms']} ms, "
+              f"${cost} per 1M output tokens, {stats['failed']} failed", flush=True)
+        line = io.StringIO()
+        csv.DictWriter(line, fieldnames=COLUMNS, lineterminator="").writerow(row)
+        print(f"RESULT,{line.getvalue()}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

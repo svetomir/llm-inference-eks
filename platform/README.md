@@ -12,6 +12,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `secrets/` | The ClusterSecretStore for Secrets Manager and the ExternalSecrets, starting with Argo CD's repository credential |
 | `apps/` | The app of apps: a small Helm chart with one Application per component |
 | `karpenter/` | EC2NodeClasses and NodePools |
+| `monitoring/` | The vLLM ServiceMonitor and Grafana dashboards (`dashboards/*.json`), as a kustomization |
 | `tests/` | Manifests applied by hand for checks; nothing syncs this directory |
 
 | App | Source | Version | Sync wave |
@@ -22,6 +23,10 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `karpenter` | `oci://public.ecr.aws/karpenter/karpenter` | 1.15.3 | 1 |
 | `karpenter-nodepools` | `platform/karpenter/` in this repo | the tracked revision | 2 |
 | `serving` | `serving/vllm/` in this repo (runbook in `serving/README.md`) | the tracked revision | 3 |
+| `kube-prometheus-stack` | `https://prometheus-community.github.io/helm-charts` | 94.4.2 | 3 |
+| `dcgm-exporter` | `https://nvidia.github.io/dcgm-exporter/helm-charts` | 4.10.0 | 4 |
+| `opencost` | `https://opencost.github.io/opencost-helm-chart` | 2.5.33 | 4 |
+| `monitoring` | `platform/monitoring/` in this repo | the tracked revision | 4 |
 
 ESO 2.15 (chart `external-secrets` 2.15.0) and Argo CD 3.6 (chart `argo-cd` 10.20.4) run on the system nodes.
 
@@ -104,6 +109,16 @@ Karpenter launches a g6 node for the test pod, which runs `nvidia-smi` once and 
 kubectl logs gpu-smoke-test
 kubectl delete pod gpu-smoke-test
 ```
+
+Grafana, at http://localhost:3000 (user `admin`), with the **vLLM serving** dashboard: TTFT, inter-token latency, tokens per second, queue depth, KV cache, GPU utilization, memory and power, and $ per 1M output tokens.
+
+```bash
+kubectl -n monitoring get secret grafana \
+  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+kubectl -n monitoring port-forward svc/grafana 3000:80
+```
+
+Prometheus, Grafana, OpenCost and kube-state-metrics run on the `cpu` NodePool, so a session with monitoring adds a small Graviton node. Metrics are kept for the session only.
 
 Argo CD's UI, at https://localhost:8080 (user `admin`):
 

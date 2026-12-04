@@ -1,0 +1,1 @@
+timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,concurrency,requests,failed,prompt_tokens,output_tokens,duration_s,requests_per_s,output_tokens_per_s,ttft_p50_ms,ttft_p95_ms,tpot_p50_ms,usd_per_1m_output_tokens

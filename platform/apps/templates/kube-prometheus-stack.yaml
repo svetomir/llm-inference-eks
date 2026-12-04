@@ -1,0 +1,76 @@
+# Prometheus, Grafana, kube-state-metrics and node-exporter. Runs on the cpu NodePool
+# (Graviton), so it syncs after the NodePools exist. Metrics live in an emptyDir: the
+# cluster lasts one session, and results that matter go to bench/results.csv.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  project: default
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 94.4.2
+    helm:
+      releaseName: kps
+      valuesObject:
+        # Short, predictable names: Prometheus is kps-prometheus.monitoring:9090.
+        fullnameOverride: kps
+        alertmanager:
+          enabled: false
+        # The EKS control plane is managed; these endpoints aren't reachable.
+        kubeControllerManager:
+          enabled: false
+        kubeScheduler:
+          enabled: false
+        kubeEtcd:
+          enabled: false
+        kubeProxy:
+          enabled: false
+        prometheusOperator:
+          nodeSelector:
+            pool: cpu
+        prometheus:
+          prometheusSpec:
+            nodeSelector:
+              pool: cpu
+            retention: 2d
+            # Pick up every ServiceMonitor and PodMonitor, not only this release's.
+            serviceMonitorSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+            resources:
+              requests:
+                cpu: 500m
+                memory: 2Gi
+        grafana:
+          fullnameOverride: grafana
+          nodeSelector:
+            pool: cpu
+          # Dashboards come from ConfigMaps labelled grafana_dashboard=1
+          # (platform/monitoring/).
+          sidecar:
+            dashboards:
+              enabled: true
+              label: grafana_dashboard
+              labelValue: "1"
+              searchNamespace: ALL
+        kube-state-metrics:
+          fullnameOverride: kube-state-metrics
+          nodeSelector:
+            pool: cpu
+        prometheus-node-exporter:
+          fullnameOverride: node-exporter
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # The operator's CRDs are too large for client-side apply.
+      - ServerSideApply=true

@@ -1,0 +1,16 @@
+# Synced by the monitoring Argo CD app. The dashboard JSON lives as a file so it can be
+# edited and exported from Grafana as is; the generator wraps it in a ConfigMap that
+# Grafana's sidecar loads.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - servicemonitor-vllm.yaml
+configMapGenerator:
+  - name: dashboard-vllm-serving
+    namespace: monitoring
+    files:
+      - dashboards/vllm-serving.json
+    options:
+      labels:
+        grafana_dashboard: "1"
+      disableNameSuffixHash: true
