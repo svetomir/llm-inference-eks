@@ -85,6 +85,9 @@ spec:
             # every variant so runs stay comparable.
             - --max-model-len=8192
             - --gpu-memory-utilization=0.90
+            # FP8 math for the block-FP8 layers. vLLM's default on the L4 (SM89) is Marlin,
+            # which keeps the weights in FP8 but computes in BF16 (docs/optimizations.md).
+            - --linear-backend=triton
             - --port=8000
           env:
             - name: VLLM_API_KEY
