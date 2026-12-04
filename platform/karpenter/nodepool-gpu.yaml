@@ -32,8 +32,8 @@ spec:
         - key: kubernetes.io/arch
           operator: In
           values: ["amd64"]
-        # On-demand only until the G-instance spot quota is approved; then
-        # ["spot", "on-demand"], which Karpenter tries in that order.
+        # On-demand only: AWS declined the spot quota for G instances. With a quota,
+        # ["spot", "on-demand"] would make Karpenter try spot first.
         - key: karpenter.sh/capacity-type
           operator: In
           values: ["on-demand"]

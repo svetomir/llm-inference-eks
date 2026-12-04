@@ -1,6 +1,6 @@
 # Per-node and per-pod cost. On-demand prices come from AWS's public pricing API, so no
 # credentials. Spot prices would need the EC2 spot data feed; GPU nodes are on-demand
-# until the spot quota is approved. Its node_total_hourly_cost metric feeds the
+# only (no G spot quota). Its node_total_hourly_cost metric feeds the
 # $ per 1M tokens panel and bench/load_test.py.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

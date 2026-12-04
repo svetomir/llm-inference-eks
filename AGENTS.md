@@ -10,7 +10,7 @@ Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming wor
 
 Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
 
-The spot quota for G instances is pending with AWS, so GPU nodes run on-demand until it is approved.
+AWS declined the spot quota for G instances (2026-12-04), so GPU nodes are on-demand only. In weekend 4, spot applies to the `cpu` NodePool (Standard spot quota: 256 vCPU), and the spot-loss failure test needs a stand-in for the GPU node, such as deleting the node or triggering a Karpenter disruption.
 
 ## Layout
 
@@ -54,7 +54,7 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 - The EKS API endpoint is private. kubectl reaches it over Tailscale, through the subnet router in `infra/cluster/tailscale.tf`. Never make the endpoint public to work around a broken route.
 - System nodes are Graviton (`t4g`, arm64). Anything that runs on them needs an arm64 or multi-arch image.
 - GPU nodes are g6.xlarge or g6.2xlarge (one NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them or widen the sizes unless asked.
-- Spot first with on-demand fallback, once the spot quota is approved.
+- GPU nodes are on-demand only: AWS declined the G spot quota. CPU nodes use spot first, with on-demand fallback.
 
 ### Public repo hygiene
 

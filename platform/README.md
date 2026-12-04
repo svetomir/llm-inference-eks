@@ -35,7 +35,7 @@ ESO 2.15 (chart `external-secrets` 2.15.0) and Argo CD 3.6 (chart `argo-cd` 10.2
 | NodePool | Instances | Capacity | Limits | Taint |
 | --- | --- | --- | --- | --- |
 | `cpu` | Graviton c, m, r, generation 7 or later | spot, then on-demand | 16 vCPU, 64 GiB | none |
-| `gpu` | g6.xlarge or g6.2xlarge, 1 GPU (NVIDIA L4) | on-demand until the G spot quota is approved | 16 vCPU, 2 GPUs | `nvidia.com/gpu` |
+| `gpu` | g6.xlarge or g6.2xlarge, 1 GPU (NVIDIA L4) | on-demand only (AWS declined the G spot quota) | 16 vCPU, 2 GPUs | `nvidia.com/gpu` |
 
 GPU nodes run the EKS AL2023 NVIDIA AMI (driver and container toolkit); the device plugin advertises their GPUs as `nvidia.com/gpu`. Their local NVMe disks are striped (`instanceStorePolicy: RAID0`) and hold container images and emptyDir volumes, including the model weights. Both node classes pin `al2023@v20261119`.
 
