@@ -34,6 +34,10 @@ The **vLLM serving** dashboard (`platform/monitoring/dashboards/vllm-serving.jso
 
 **94.4% and 93.2% on GSM8K** in two identical runs (`bench/quality.py`: the first 250 test problems, thinking off, greedy; rows in `bench/quality.csv`). Five problems flipped between the runs, 4 lost and 1 gained, and each flipped answer took a different number of tokens: greedy decoding in a batch isn't bit-exact. McNemar's exact test on that split gives p = 0.38, so a quantized model counts as worse only when its lost-vs-gained split against BF16 is unlikely by chance, about p < 0.05, such as 8 lost and 1 gained. All 14 misses in the first run are wrong answers, not misread ones; the longest answer used 1,002 of the 1,024-token limit.
 
+## SLO test
+
+**Within the SLO up to 0.93 requests/s delivered: $0.94 per 1M output tokens.** Measured with weekend 4's SLO test (random arrivals, `bench/slo.csv`; method in `docs/optimizations.md`). At 0.93 requests/s, TTFT p95 is 440 ms and time per output token 84 ms. At 1.29 delivered, about 30 requests are in flight, past the 29 the KV cache holds: requests queue, and TTFT p95 jumps to 8.0 s while time per output token is still 89 ms.
+
 ## What weekend 4 should move
 
 - **FP8 weights** (`Qwen3-8B-FP8`, 8.8 GiB against 15.3) nearly halve the bytes read per token and free about 6.5 GiB for KV cache, which should raise single-stream speed and push the queueing wall well past 29 requests. The embedding and output layers (about 2.3 GiB) stay in BF16, which is why the checkpoint isn't half the size. If vLLM's kernel for its 128×128-block FP8 weights uses the L4's FP8 tensor cores, which run twice the BF16 rate, prefill and so TTFT should speed up too.

@@ -12,15 +12,17 @@ The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. The test r
 
 ## Results so far
 
+**Best: AWQ 4-bit weights with an FP8 KV cache, $0.25 per 1M output tokens within the SLO, 3.7× cheaper than BF16's $0.94, with no measurable loss on GSM8K.** It served 3.45 requests/s delivered against BF16's 0.93. Each result is bracketed by the lowest load it missed, which puts the gain between 2.7× and 4.0×.
+
 | Configuration | Change | Highest load within the SLO | Lowest load that missed | $ per 1M output tokens | GSM8K |
 | --- | --- | --- | --- | --- | --- |
 | `awq-kv-fp8` | AWQ plus an FP8 KV cache | 3.45 requests/s | 3.69 | **0.25** | 94.8% |
 | `awq` | AWQ 4-bit weights, vLLM's default Marlin kernel (FP16 math) | 2.44 requests/s | 3.45 | 0.36 | 94.8% |
 | `fp8-triton` | FP8 weights, Triton kernel (FP8 math) | 2.38 requests/s | 3.45 | 0.37 | 94.4% |
 | `fp8` | FP8 weights, vLLM's default Marlin kernel (BF16 math) | 1.99 requests/s | 2.34 | 0.44 | 92.0% (2 runs) |
-| `baseline-bf16` | none | not run yet | | | 93.8% (2 runs) |
+| `baseline-bf16` | none | 0.93 requests/s | 1.29 | 0.94 | 93.8% (2 runs) |
 
-No sample delivers between 2.44 and 3.34 requests/s, so `awq` and `fp8-triton` can't be told apart on capacity; at the same load, AWQ's time per output token is lower.
+No sample delivers between 2.44 and 3.34 requests/s, so `awq` and `fp8-triton` can't be told apart on capacity; at the same load, AWQ's time per output token is lower. BF16 and the quantized configurations fail differently. BF16 runs out of KV cache: at 1.29 requests/s about 30 requests are in flight, past the 29 its cache holds, so requests queue and TTFT p95 jumps to 8 s while time per output token is still 89 ms. The quantized configurations never queue for cache; they fail when each decode step gets too slow.
 
 ## Why the SLO uses random arrivals
 
