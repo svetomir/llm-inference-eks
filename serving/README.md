@@ -71,7 +71,7 @@ uv run bench/cold_start.py --warm   # pod restart on a running GPU node
 
 The full run first scales to 0 and waits for Karpenter to remove the GPU node, which takes about 6 minutes.
 
-Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16 and 64 with ~512-token prompts and 256 output tokens each, takes about 6 minutes, and prints one `RESULT` line per level:
+Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16 and 64 with ~400-token prompts and 256 output tokens each, takes about 6 minutes, and prints one `RESULT` line per level:
 
 ```bash
 kubectl -n serving create configmap load-test-script \

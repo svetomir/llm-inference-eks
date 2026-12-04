@@ -5,7 +5,7 @@
 """Load test for vLLM: a fixed synthetic prompt set at several concurrency levels.
 
 At each level it keeps N streaming completion requests in flight until the level's
-requests are done. Every request has a ~512-token prompt and generates exactly 256
+requests are done. Every request has a ~400-token prompt and generates exactly 256
 tokens (ignore_eos), so runs are comparable. Prompts are random words from a fixed
 seed: the same set every run, and no two share a prefix, so prefix caching can't
 inflate the numbers.
@@ -157,7 +157,9 @@ async def main() -> int:
     parser.add_argument("--model", default="qwen3-8b")
     parser.add_argument("--config", default="baseline", help="label for this run, e.g. baseline-bf16")
     parser.add_argument("--concurrency", default="1,4,16,64")
-    parser.add_argument("--prompt-words", type=int, default=390, help="about 512 prompt tokens")
+    # 390 words measured 394 prompt tokens with Qwen3's tokenizer. Keep it fixed: the
+    # baseline in bench/results.csv used it.
+    parser.add_argument("--prompt-words", type=int, default=390, help="about 400 prompt tokens")
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")

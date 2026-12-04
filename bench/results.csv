@@ -1,1 +1,5 @@
 timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,concurrency,requests,failed,prompt_tokens,output_tokens,duration_s,requests_per_s,output_tokens_per_s,ttft_p50_ms,ttft_p95_ms,tpot_p50_ms,usd_per_1m_output_tokens
+2026-12-04T13:45:39Z,baseline-bf16,qwen3-8b,g6.xlarge,on-demand,0.8047993476600648,1,10,0,394,2560,155.2,0.064,16.5,169,176,60.2,13.549
+2026-12-04T13:46:30Z,baseline-bf16,qwen3-8b,g6.xlarge,on-demand,0.8047993476600648,4,10,0,394,2560,50.4,0.198,50.7,561,570,64.2,4.409
+2026-12-04T13:47:09Z,baseline-bf16,qwen3-8b,g6.xlarge,on-demand,0.8047993476600648,16,32,0,394,8192,39.3,0.815,208.7,1417,2041,71.3,1.071
+2026-12-04T13:48:51Z,baseline-bf16,qwen3-8b,g6.xlarge,on-demand,0.8047993476600648,64,128,0,394,32768,102.2,1.252,320.6,23795,29796,94.8,0.697

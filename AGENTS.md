@@ -4,7 +4,9 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`. Weekend 3 (observability and a baseline benchmark) is next.
+Weekend 3 is done (2026-12-04). Prometheus, Grafana, the DCGM exporter and OpenCost run from `platform/`, and the **vLLM serving** dashboard shows latency, queue, KV cache, GPU and $ per 1M output tokens. The BF16 baseline is in `bench/results.csv` and `docs/baseline.md`: $1.07 per 1M output tokens at concurrency 16 (2 s p95 TTFT), and a KV-cache wall near 29 concurrent requests. Weekend 4 (optimizations) is next.
+
+Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`.
 
 Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
 
@@ -65,7 +67,7 @@ This repo will be public.
 
 - Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
 - Record the GPU instance type and capacity type with every run; cost per token depends on them.
-- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64. `bench/load_test.py` does this: fixed seeded prompts of ~512 tokens, 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
+- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64. `bench/load_test.py` does this: fixed seeded prompts of ~400 tokens (394 measured), 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
 - Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`. Never edit past rows in either.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
