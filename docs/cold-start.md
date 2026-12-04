@@ -15,6 +15,12 @@ How long vLLM takes from "scale to one replica" to the first streamed token, whe
 
 The GPU node bills from launch, so each cold start costs about $0.09 of g6.xlarge time before it serves anything.
 
+## On a node that's already running
+
+**3 min 37 s** (`bench/cold_start.py --warm`, same node, same day): weights 77 s, image 0 s (already on the node), load 125 s, first token 0.5 s, gaps 14 s. `torch.compile` still took 22.5 s, because its cache doesn't survive the pod.
+
+The 4 min 15 s difference is the node launch plus the image pull. That's what keeping an idle GPU node buys, for about $0.80 an hour.
+
 ## What to try in weekend 4
 
 Biggest saving first:
