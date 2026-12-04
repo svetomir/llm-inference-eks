@@ -22,10 +22,11 @@ spec:
           env:
             - name: CONFIG
               value: baseline-bf16
-            # Requests per second. 0.25 steps around the range where the configs so far
-            # saturate (about 1.25/s for BF16, 2.5/s for FP8).
+            # Requests per second, in 0.25 steps up to past the highest peak so far (AWQ,
+            # 3.1/s in the sweep). 2.75 and 3.25 joined after the fp8 runs; each rate has
+            # its own seed, so adding rates doesn't change the others' arrivals.
             - name: RATES
-              value: "0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,3"
+              value: "0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25"
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:

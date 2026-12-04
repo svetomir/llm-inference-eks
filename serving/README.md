@@ -79,17 +79,20 @@ kubectl -n serving create configmap load-test-script \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n serving delete job load-test --ignore-not-found
 kubectl apply -f serving/jobs/load-test.yaml
-kubectl -n serving wait pod -l job-name=load-test \
-  --for=condition=Ready --timeout=5m
-kubectl -n serving logs -f job/load-test | tee /tmp/load-test.log
-```
-
-Wait for the pod first: `logs -f` on a pod that's still `ContainerCreating` (a new `cpu` node pulling the image) exits at once with nothing saved. Keep the log as it streams, and leave that command running until it returns: once the job ends, Karpenter can remove its `cpu` node within a minute (`consolidateAfter: 1m`), and the pod's logs go with it. Watch from another terminal with `tail -f /tmp/load-test.log`. Append its rows to `bench/results.csv` from the saved copy:
-
-```bash
+kubectl -n serving wait job/load-test \
+  --for=condition=complete --timeout=60m
+kubectl -n serving logs job/load-test > /tmp/load-test.log
 grep '^RESULT,' /tmp/load-test.log \
   | cut -d, -f2- >> bench/results.csv
 ```
+
+The block waits for the job to finish, then saves its log and appends its rows to `bench/results.csv` straight away. Don't wait longer: Karpenter can remove the job's `cpu` node a minute after the job ends (`consolidateAfter: 1m`), and the pod's logs go with it. To watch, follow the log from a second terminal, where interrupting it costs nothing:
+
+```bash
+kubectl -n serving logs -f job/load-test
+```
+
+On a node that has just joined, `logs` can fail for a few seconds (`ContainerCreating`, or `tls: internal error` before the kubelet's serving certificate is ready); run it again. If the job fails, the wait runs to its timeout: check the second terminal and stop it with Ctrl-C.
 
 The job labels its rows `baseline-bf16`. To label a run differently, swap the value as you apply the job, in place of the `kubectl apply` line above:
 
@@ -98,18 +101,20 @@ sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/load-test.yaml | kubectl apply -f -
 ```
 
-SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
+SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.25 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
 
 ```bash
 kubectl -n serving delete job slo-test --ignore-not-found
 sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/slo-test.yaml | kubectl apply -f -
-kubectl -n serving wait pod -l job-name=slo-test \
-  --for=condition=Ready --timeout=5m
-kubectl -n serving logs -f job/slo-test | tee /tmp/slo-test.log
+kubectl -n serving wait job/slo-test \
+  --for=condition=complete --timeout=60m
+kubectl -n serving logs job/slo-test > /tmp/slo-test.log
 grep '^SLO,' /tmp/slo-test.log \
   | cut -d, -f2- >> bench/slo.csv
 ```
+
+Watch it with `kubectl -n serving logs -f job/slo-test` from a second terminal, as with the load test. Send vLLM nothing else while either test runs, including the quality check below: extra requests change the latencies being measured.
 
 Quality check (`bench/quality.py`), from the laptop through the port-forward. It sends the first 250 GSM8K test problems with thinking off and greedy decoding, and scores each final answer. Each run writes `bench/quality/<config>/<timestamp>.jsonl` and appends a row to `bench/quality.csv`; `--ref` compares with an earlier config problem by problem. Don't run it during a load test:
 
