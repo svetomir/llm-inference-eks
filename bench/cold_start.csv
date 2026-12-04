@@ -1,0 +1,2 @@
+timestamp_utc,model,image,instance_type,capacity_type,warm_node,node_s,node_launch_s,node_boot_s,node_gpu_s,weights_s,image_s,load_s,first_token_s,total_s
+2026-12-04T13:04:28Z,qwen3-8b,vllm/vllm-openai:v0.34.0,g6.xlarge,on-demand,False,53.6,4.0,28.0,20.0,80.0,183.0,133.0,0.842,471.1

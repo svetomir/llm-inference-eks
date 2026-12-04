@@ -73,8 +73,9 @@ spec:
       containers:
         - name: vllm
           image: vllm/vllm-openai:v0.34.0
+          # The image's entrypoint is `vllm serve`; the model path is its first argument.
           args:
-            - --model=/models/Qwen/Qwen3-8B
+            - /models/Qwen/Qwen3-8B
             - --served-model-name=qwen3-8b
             # 8k tokens leaves room for KV cache next to ~16 GB of BF16 weights.
             - --max-model-len=8192

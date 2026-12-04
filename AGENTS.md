@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 2 in progress: vLLM serving Qwen3-8B (`serving/`), weights from S3, cold start timed by `bench/cold_start.py`.
+Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`. Weekend 3 (observability and a baseline benchmark) is next.
 
 Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
 
