@@ -60,6 +60,18 @@ variable "argocd_github_app_secret_name" {
   default     = "llm-inference/argocd-github-app"
 }
 
+variable "vllm_api_key_secret_name" {
+  description = "Secrets Manager secret, created by infra/bootstrap, that holds vLLM's API key. External Secrets Operator may read it."
+  type        = string
+  default     = "llm-inference/vllm-api-key"
+}
+
+variable "models_bucket" {
+  description = "S3 bucket for model weights, created by infra/bootstrap. Must match its models_bucket."
+  type        = string
+  default     = "llm-inference-eks-models-x7k2p9"
+}
+
 variable "tailscale_tag" {
   description = "Tag the subnet router joins the tailnet with. The OAuth client must be allowed to use it, and the tailnet policy auto-approves its routes."
   type        = string

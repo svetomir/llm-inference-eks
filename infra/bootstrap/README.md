@@ -7,6 +7,8 @@ The long-lived stack, applied once by hand and kept when the cluster is destroye
 - **Monthly cost budget** for the whole account: emails at $50, $100 and $200 of actual spend, and when the forecast passes $200
 - **`llm-inference/tailscale-oauth` secret**: the Tailscale OAuth client secret for the cluster's subnet router. Terraform creates the secret, never its value; set the value as in `infra/cluster/README.md`.
 - **`llm-inference/argocd-github-app` secret**: the GitHub App Argo CD reads this repo with. Same rule; set the value as in `platform/README.md`.
+- **`llm-inference/vllm-api-key` secret**: the key vLLM requires on every request. Same rule; set the value as in `serving/README.md`.
+- **Model bucket** (`models.tf`): weights copied once from Hugging Face, so cluster sessions never download them again. Private, TLS only, SSE-S3.
 
 State lives in an existing S3 bucket under `llm-inference-eks/bootstrap/`.
 

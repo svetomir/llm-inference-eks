@@ -1,12 +1,16 @@
 # Node class for GPU nodes. The same AL2023 alias as the default class: for NVIDIA
 # instance types, Karpenter resolves it to the AL2023 NVIDIA variant, which ships the
-# driver and container toolkit. The larger disk holds the vLLM image and model weights.
+# driver and container toolkit.
 apiVersion: karpenter.k8s.aws/v1
 kind: EC2NodeClass
 metadata:
   name: gpu
 spec:
   role: llm-inference-karpenter-node
+  # g6 nodes have local NVMe (250 GB on an xlarge). RAID0 makes it the filesystem for
+  # containerd and the kubelet, so the vLLM image and the model weights (an emptyDir)
+  # land on NVMe instead of the EBS root volume.
+  instanceStorePolicy: RAID0
   amiSelectorTerms:
     - alias: al2023@v20261119
   subnetSelectorTerms:
@@ -23,7 +27,7 @@ spec:
   blockDeviceMappings:
     - deviceName: /dev/xvda
       ebs:
-        volumeSize: 100Gi
+        volumeSize: 40Gi
         volumeType: gp3
         encrypted: true
         deleteOnTermination: true

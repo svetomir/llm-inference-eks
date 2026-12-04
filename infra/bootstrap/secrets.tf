@@ -18,3 +18,12 @@ resource "aws_secretsmanager_secret" "argocd_github_app" {
   name        = "llm-inference/argocd-github-app"
   description = "GitHub App (ID, installation ID, private key) that Argo CD reads the repo with."
 }
+
+# The API key vLLM requires on every request (--api-key), as a plain string. ESO copies it
+# into the serving namespace; benchmark clients read it from here.
+resource "aws_secretsmanager_secret" "vllm_api_key" {
+  #checkov:skip=CKV_AWS_149:The AWS managed key is enough for one secret with one in-cluster reader.
+  #checkov:skip=CKV2_AWS_57:Rotated by hand: put a new value and ESO picks it up.
+  name        = "llm-inference/vllm-api-key"
+  description = "API key the vLLM server requires (--api-key)."
+}

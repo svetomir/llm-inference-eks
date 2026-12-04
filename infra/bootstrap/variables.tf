@@ -56,6 +56,12 @@ variable "github_repository_id" {
   }
 }
 
+variable "models_bucket" {
+  description = "S3 bucket for model weights. Globally unique; the random suffix keeps account IDs and names out of it. infra/cluster and serving/ use the same name."
+  type        = string
+  default     = "llm-inference-eks-models-x7k2p9"
+}
+
 variable "budget_email" {
   description = "Email address that receives budget alerts. Sensitive, so plans posted on pull requests don't show it."
   type        = string

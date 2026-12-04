@@ -1,0 +1,118 @@
+# One vLLM replica on one L4, serving Qwen3-8B (BF16) through the OpenAI-compatible API.
+# Startup, in order (each stage is timed by bench/cold_start.py):
+#   1. Karpenter launches a g6 node for the pending pod.
+#   2. fetch-weights copies the model from S3 to local NVMe (instanceStorePolicy RAID0).
+#   3. The kubelet pulls the vLLM image.
+#   4. vLLM loads the weights onto the GPU, builds CUDA graphs, then reports healthy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm
+  namespace: serving
+  labels:
+    app: vllm
+spec:
+  # Zero in Git, so a bootstrap never starts a GPU node by itself. Scale up by hand
+  # (serving/README.md); Argo CD ignores replicas (platform/apps/templates/serving.yaml).
+  replicas: 0
+  # One GPU per node: a rolling update would need a second GPU for the new pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vllm
+  template:
+    metadata:
+      labels:
+        app: vllm
+    spec:
+      serviceAccountName: vllm
+      nodeSelector:
+        pool: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      initContainers:
+        - name: fetch-weights
+          image: peakcom/s5cmd:v2.3.0
+          args:
+            - cp
+            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B/*
+            - /models/Qwen/Qwen3-8B/
+          env:
+            - name: AWS_REGION
+              value: us-east-1
+          resources:
+            requests:
+              cpu: "1"
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.34.0
+          args:
+            - --model=/models/Qwen/Qwen3-8B
+            - --served-model-name=qwen3-8b
+            # 8k tokens leaves room for KV cache next to ~16 GB of BF16 weights.
+            - --max-model-len=8192
+            - --gpu-memory-utilization=0.90
+            - --port=8000
+          env:
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+            # Weights are local; never call Hugging Face.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8000
+          # /health doesn't need the API key. Loading can take minutes; the startup probe
+          # allows 15 before the kubelet restarts the container.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            # Sized to fit a g6.xlarge (4 vCPU, 16 GiB) after system daemons.
+            requests:
+              cpu: "3"
+              memory: 12Gi
+              nvidia.com/gpu: 1
+            limits:
+              memory: 14Gi
+              nvidia.com/gpu: 1
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: 40Gi
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi

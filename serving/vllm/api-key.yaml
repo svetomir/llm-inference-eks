@@ -1,0 +1,18 @@
+# vLLM's API key, copied from Secrets Manager by ESO.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: vllm-api-key
+  namespace: serving
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: vllm-api-key
+    creationPolicy: Owner
+  data:
+    - secretKey: api-key
+      remoteRef:
+        key: llm-inference/vllm-api-key

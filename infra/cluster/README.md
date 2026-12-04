@@ -8,6 +8,7 @@ The per-session stack: applied at the start of a working session, destroyed at t
 - **System node group:** 2 × `t4g.large` (Graviton, arm64) on demand, for CoreDNS, ArgoCD and the Karpenter controller.
 - **Karpenter, AWS side:** controller role (Pod Identity), node role, and the interruption queue with its EventBridge rules.
 - **External Secrets Operator, AWS side:** a Pod Identity role that can read only the Secrets Manager secrets listed in `external_secrets.tf`.
+- **Serving, AWS side** (`serving.tf`): Pod Identity roles for vLLM (reads `models/` in the model bucket) and the model sync job (writes it).
 
 Terraform here talks only to AWS APIs, never to Kubernetes. CI can plan the stack whether or not the cluster exists, and `destroy` never needs to reach the cluster. Everything inside the cluster (Karpenter itself, NodePools, add-ons) comes from `platform/` through ArgoCD.
 
