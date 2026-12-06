@@ -135,3 +135,21 @@ vLLM caches prompt prefixes by default, but the normal workload never shares one
 - **It fits 2.6× the load within the SLO, at 62% lower cost.** Without caching the server first misses on TTFT (p95 2.06 s at 1.29 requests/s), because prefill saturates the GPU. With it, it misses on time per output token (117 ms at 3.34).
 - **A cached prefix still costs decode time.** Each step reads every request's whole KV cache, so against the normal workload, time per output token at concurrency 64 rises from 62 to 73 ms, and the SLO limit falls from 3.45 to 2.44 requests/s.
 - **The win depends on traffic sharing prefixes:** one system prompt across a service, few-shot templates, multi-turn chats where each turn repeats the ones before. With two replicas, it also depends on requests reaching the replica that already holds their prefix, which is what a prefix-aware router (the llm-d stretch) is for.
+
+## Chunked prefill (`@mixed` workload)
+
+vLLM splits a long prompt's prefill into chunks of at most `--max-num-batched-tokens` per step, and keeps decoding the other requests in the same steps. The normal workload's 394-token prompts never reach the limit, so this workload makes every 10th prompt ~6,000 tokens (966 on average). The best configuration ran it at three limits: 512, vLLM's default, and 8,192. vLLM doesn't log the default; the stalls below put it at 2,048. Each ran the SLO test at the samples that deliver 0.93, 1.29 and 1.70 requests/s, and `bench/mixed.csv` splits TTFT into short and long prompts and records the gaps between streamed tokens.
+
+| At 1.70 requests/s delivered | 512 | Default (2,048) | 8,192 |
+| --- | --- | --- | --- |
+| Longest gap between tokens | 0.20 s | 0.73 s | 2.26 s |
+| Gap between tokens, p99 | 0.20 s | 0.72 s | 2.03 s |
+| TTFT p95, long prompts | 2.66 s | 2.52 s | 2.38 s |
+| TTFT p95, short prompts | 2.45 s | 2.50 s | 2.36 s |
+| Time per output token p50 | 64.4 ms | 72.3 ms | 72.2 ms |
+
+- **The limit sets how long streams stall.** A step that carries a prompt chunk takes as long as the chunk's prefill, about 0.2, 0.7 and 2 s at roughly 3,300 prompt tokens/s, and every request decoding at that moment waits for it. The smallest limit also lowers median time per output token near capacity, from 72 to 64 ms.
+- **Long prompts' TTFT moves only about 5% either way.** The prefill work is the same however it's sliced; larger chunks only save re-reading the weights for each extra step.
+- **Short prompts' TTFT doesn't move.** At 1.29 requests/s and above, their p95 is 2.3 to 2.5 s under every limit: they wait for a long prompt's prefill, however it's chunked. Letting short prompts go first is a scheduling policy, not a chunk size, and wasn't tested here.
+- **Every rate misses the SLO** on TTFT p95, by design: one request in ten needs about 1.8 s of prefill alone, so p95 falls among them.
+- **For streaming chat with occasional long prompts, 512 gives the smoothest streams,** at 5 to 13% more TTFT for the long prompts. It wasn't tested on the normal workload, so the best configuration keeps vLLM's default.
