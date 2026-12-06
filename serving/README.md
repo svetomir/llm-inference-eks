@@ -117,6 +117,14 @@ grep '^SLO,' /tmp/slo-test.log \
 
 Watch it with `kubectl -n serving logs -f job/slo-test` from a second terminal, as with the load test. Send vLLM nothing else while either test runs, including the quality check below: extra requests change the latencies being measured.
 
+Both jobs take a `WORKLOAD`: `random` (the default, every baseline run) or `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching. The CSVs have no workload column, so label those runs `<config>@shared-prefix`, swapping both values as you apply:
+
+```bash
+sed -e 's/value: baseline-bf16/value: awq-kv-fp8@shared-prefix/' \
+    -e 's/value: random/value: shared-prefix/' \
+  serving/jobs/load-test.yaml | kubectl apply -f -
+```
+
 Quality check (`bench/quality.py`), from the laptop through the port-forward. It sends the first 250 GSM8K test problems with thinking off and greedy decoding, and scores each final answer. Each run writes `bench/quality/<config>/<timestamp>.jsonl` and appends a row to `bench/quality.csv`; `--ref` compares with an earlier config problem by problem. Don't run it during a load test:
 
 ```bash

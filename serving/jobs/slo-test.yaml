@@ -28,6 +28,9 @@ spec:
             # doesn't change the others' arrivals.
             - name: RATES
               value: "0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75"
+            # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
+            - name: WORKLOAD
+              value: random
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -37,7 +40,7 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
-              python /bench/load_test.py --config "$CONFIG" --rates "$RATES"
+              python /bench/load_test.py --config "$CONFIG" --rates "$RATES" --workload "$WORKLOAD"
           resources:
             requests:
               cpu: "2"

@@ -25,7 +25,12 @@ for --duration-s, from a fixed seed, whether or not the server keeps up. Latency
 from each request's scheduled arrival, and requests arriving in the first --warmup-s
 are left out of the stats. It stops raising the rate once TTFT p95 passes
 --stop-ttft-ms. Prints one SLO line per rate, in bench/slo.csv's column order. A
-config's result is its $ per 1M output tokens at the highest rate that meets the SLO.
+config is judged on the load each rate's sample actually delivered (AGENTS.md).
+
+--workload shared-prefix (weekend 4, for prefix caching) puts the same ~1,000-token
+block, from its own fixed seed, in front of every prompt, like a long system prompt.
+The default workload, random, is unchanged. Label such runs <config>@shared-prefix:
+the CSVs have no workload column, and prompt_tokens shows the longer prompts.
 """
 
 import argparse
@@ -78,6 +83,25 @@ def make_prompts(count: int, words: int, seed: int) -> list[str]:
         "Continue this text: " + " ".join(rng.choice(WORDS) for _ in range(words))
         for _ in range(count)
     ]
+
+
+# The shared-prefix workload's block has its own seed, so it's the same in every run and
+# independent of the per-request text.
+PREFIX_SEED = 1234
+
+
+def make_shared_prefix(words: int) -> str:
+    rng = random.Random(PREFIX_SEED)
+    return "Reference notes: " + " ".join(rng.choice(WORDS) for _ in range(words)) + "\n\n"
+
+
+def build_prompts(count: int, args, seed: int) -> list[str]:
+    """The workload's prompts; for the default workload, exactly make_prompts'."""
+    prompts = make_prompts(count, args.prompt_words, seed=seed)
+    if args.workload == "shared-prefix":
+        prefix = make_shared_prefix(args.prefix_words)
+        prompts = [prefix + p for p in prompts]
+    return prompts
 
 
 def percentile(values: list[float], pct: float) -> float | None:
@@ -220,7 +244,7 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
     for rate in (float(r) for r in args.rates.split(",")):
         count = max(20, round(rate * args.duration_s))
         seed = args.seed + 10_000 + round(rate * 100)
-        prompts = make_prompts(count, args.prompt_words, seed=seed)
+        prompts = build_prompts(count, args, seed)
         print(f"rate {rate}/s: {count} requests", flush=True)
         stats = await run_rate(client, model, prompts, rate, args.output_tokens, args.warmup_s, seed)
         p95, tpot = stats["ttft_p95_ms"], stats["tpot_p50_ms"]
@@ -272,6 +296,10 @@ async def main() -> int:
     # 390 words measured 394 prompt tokens with Qwen3's tokenizer. Keep it fixed: the
     # baseline in bench/results.csv used it.
     parser.add_argument("--prompt-words", type=int, default=390, help="about 400 prompt tokens")
+    parser.add_argument("--workload", choices=["random", "shared-prefix"], default="random",
+                        help="random: no shared prefixes (every baseline run); shared-prefix: "
+                             "the same --prefix-words block before every prompt")
+    parser.add_argument("--prefix-words", type=int, default=1000, help="shared-prefix: about 1,000 tokens")
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")
@@ -294,10 +322,10 @@ async def main() -> int:
     model = args.model or (await client.models.list()).data[0].id
     instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus)
     print(f"target {args.base_url}, model {model}, node {instance_type} ({capacity}), "
-          f"${usd_per_hour}/h", flush=True)
+          f"${usd_per_hour}/h, workload {args.workload}", flush=True)
 
     print("warming up", flush=True)
-    await run_level(client, model, make_prompts(2, args.prompt_words, seed=0), 2, 16)
+    await run_level(client, model, build_prompts(2, args, seed=0), 2, 16)
 
     if args.rates:
         await slo_test(client, model, args, instance_type, capacity, usd_per_hour)
@@ -305,7 +333,7 @@ async def main() -> int:
 
     for concurrency in (int(c) for c in args.concurrency.split(",")):
         count = max(10, 2 * concurrency)
-        prompts = make_prompts(count, args.prompt_words, seed=args.seed + concurrency)
+        prompts = build_prompts(count, args, args.seed + concurrency)
         print(f"concurrency {concurrency}: {count} requests", flush=True)
         stats = await run_level(client, model, prompts, concurrency, args.output_tokens)
         cost = (

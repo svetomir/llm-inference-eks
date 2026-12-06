@@ -21,6 +21,9 @@ spec:
           env:
             - name: CONFIG
               value: baseline-bf16
+            # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
+            - name: WORKLOAD
+              value: random
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -30,7 +33,7 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
-              python /bench/load_test.py --config "$CONFIG"
+              python /bench/load_test.py --config "$CONFIG" --workload "$WORKLOAD"
           resources:
             requests:
               cpu: "2"
