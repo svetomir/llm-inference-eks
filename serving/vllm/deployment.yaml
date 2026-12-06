@@ -89,9 +89,6 @@ spec:
             # KV cache in FP8: half the bytes each decode step reads for attention, which
             # near capacity is about a third of all it reads (docs/optimizations.md).
             - --kv-cache-dtype=fp8
-            # Control run for prefix caching, which vLLM turns on by default: the same
-            # shared-prefix workload with it off (docs/optimizations.md).
-            - --disable-prefix-caching
             - --port=8000
           env:
             - name: VLLM_API_KEY
