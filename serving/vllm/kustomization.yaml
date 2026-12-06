@@ -7,5 +7,6 @@ resources:
   - api-key.yaml
   - aws-cli-config.yaml
   - deployment.yaml
+  - scaledobject.yaml
   - service.yaml
   - serviceaccounts.yaml

@@ -58,6 +58,8 @@ kubectl -n serving get pods -w
 
 From zero this takes several minutes: Karpenter launches a g6 node, `fetch-weights` copies the model to NVMe, the node pulls the vLLM image, and vLLM loads the weights onto the GPU. The pod is `1/1 Running` when it's ready.
 
+While `vllm/scaledobject.yaml` exists, KEDA owns the replica count instead, between 1 and 2 on the requests vLLM is running. It starts one replica as soon as the cluster is bootstrapped and undoes any manual scaling within seconds, including scaling to 0 to stop GPU spending. `bench/cold_start.py` scales by hand, so it needs the ScaledObject removed first.
+
 Then, in a second terminal, forward the port:
 
 ```bash
