@@ -64,3 +64,6 @@ timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,rate_per_s,r
 2026-12-06T13:05:25Z,awq-kv-fp8@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.0,120,98,0,966,25088,105.1,238.6,182,2009,35.8,45.2,False,0.937
 2026-12-06T13:07:37Z,awq-kv-fp8@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.25,150,119,0,960,30464,92.5,329.3,211,2399,43.4,71.7,False,0.679
 2026-12-06T13:09:44Z,awq-kv-fp8@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.5,180,146,0,970,37376,85.9,435.3,680,2504,72.3,98.4,False,0.514
+2026-12-06T13:16:30Z,awq-kv-fp8-mbt512@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.0,120,98,0,966,25088,105.1,238.6,184,2107,35.4,43.9,False,0.937
+2026-12-06T13:18:42Z,awq-kv-fp8-mbt512@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.25,150,119,0,960,30464,92.5,329.3,208,2434,42.2,67.6,False,0.679
+2026-12-06T13:20:48Z,awq-kv-fp8-mbt512@mixed,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.5,180,146,0,970,37376,85.9,435.3,795,2558,64.4,85.9,False,0.514
