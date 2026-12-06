@@ -72,6 +72,12 @@ variable "models_bucket" {
   default     = "llm-inference-eks-models-x7k2p9"
 }
 
+variable "vllm_image_repository" {
+  description = "ECR repository for the vLLM image, created by infra/bootstrap. Must match its vllm_image_repository."
+  type        = string
+  default     = "vllm/vllm-openai"
+}
+
 variable "tailscale_tag" {
   description = "Tag the subnet router joins the tailnet with. The OAuth client must be allowed to use it, and the tailnet policy auto-approves its routes."
   type        = string

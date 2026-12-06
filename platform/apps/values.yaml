@@ -6,3 +6,9 @@ revision: main
 # Must match infra/cluster: the cluster name also names Karpenter's queue and roles.
 clusterName: llm-inference
 region: us-east-1
+
+# The vLLM image, as a Kustomize override of the deployment's vllm/vllm-openai. The
+# default names it again, which keeps the deployment's own image from Docker Hub. When
+# the copy in ECR exists, scripts/bootstrap.sh sets <registry>/vllm/vllm-openai:<tag> in
+# the root app instead: the registry name holds the account ID, so never in Git.
+vllmImage: vllm/vllm-openai

@@ -34,6 +34,19 @@ kubectl -n serving logs -f job/sync-qwen3-8b
 
 It ends by listing the copied files; Qwen3-8B totals about 16 GiB.
 
+## Once per vLLM version
+
+Copy the vLLM image into the ECR repository `infra/bootstrap` created, so GPU nodes pull it in the region instead of from Docker Hub. The job runs on a `cpu` node and copies only the amd64 image (about 10 GB):
+
+```bash
+kubectl apply -f serving/jobs/copy-image.yaml
+kubectl -n serving wait job/copy-vllm-image \
+  --for=condition=complete --timeout=30m
+kubectl -n serving logs job/copy-vllm-image | tail -2
+```
+
+Then rerun `scripts/bootstrap.sh` (with `REVISION` if you track a branch). It finds the copy and has Argo CD swap the deployment's image for it; Git keeps the Docker Hub name, because the ECR one holds the account ID. For a new vLLM version, change the tag in `vllm/deployment.yaml` and `jobs/copy-image.yaml` together.
+
 ## Session
 
 Tools on the laptop: `brew install uv`. Start vLLM:

@@ -16,7 +16,7 @@ AWS declined the spot quota for G instances (2026-12-04), so GPU nodes are on-de
 
 | Path | Holds |
 | --- | --- |
-| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the model bucket, and empty Secrets Manager secrets (Tailscale, Argo CD's GitHub App, vLLM API key). Kept between sessions. |
+| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the model bucket, the vLLM image repository (ECR), and empty Secrets Manager secrets (Tailscale, Argo CD's GitHub App, vLLM API key). Kept between sessions. |
 | `infra/cluster/` | Terraform for VPC, EKS, the Tailscale router, and the AWS side of Karpenter, ESO and serving (IAM, Pod Identity). Destroyed after every session. |
 | `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |

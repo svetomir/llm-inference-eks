@@ -28,6 +28,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -141,6 +142,12 @@ def first_token_seconds(api_key: str, model: str) -> tuple[float, datetime]:
         forward.terminate()
 
 
+def public_image(image: str) -> str:
+    """The image as written to the CSV, which goes into Git: an ECR registry name holds
+    the account ID, so keep only that it came from ECR, and the region."""
+    return re.sub(r"^\d{12}\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/", r"ecr.\1/", image)
+
+
 def image_pull_seconds(pod_name: str, image: str) -> float:
     events = kget(
         "events", "-n", NAMESPACE, "--field-selector", f"involvedObject.name={pod_name}"
@@ -221,7 +228,7 @@ def main() -> int:
     row = {
         "timestamp_utc": f"{scaled_at:%Y-%m-%dT%H:%M:%SZ}",
         "model": args.model,
-        "image": image,
+        "image": public_image(image),
         "instance_type": node_labels.get("node.kubernetes.io/instance-type"),
         "capacity_type": node_labels.get("karpenter.sh/capacity-type"),
         "warm_node": warm_node,
