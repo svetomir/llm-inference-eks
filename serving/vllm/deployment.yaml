@@ -14,8 +14,9 @@ metadata:
   labels:
     app: vllm
 spec:
-  # Zero in Git, so a bootstrap never starts a GPU node by itself. Scale up by hand
-  # (serving/README.md); Argo CD ignores replicas (platform/apps/templates/serving.yaml).
+  # Zero in Git; KEDA sets 1 to 2 replicas once the cluster is bootstrapped
+  # (scaledobject.yaml), so a bootstrap starts a GPU node. Argo CD ignores replicas
+  # (platform/apps/templates/serving.yaml).
   replicas: 0
   # One GPU per node: a rolling update would need a second GPU for the new pod.
   strategy:

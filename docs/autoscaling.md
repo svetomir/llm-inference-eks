@@ -29,3 +29,19 @@ KEDA 2.21.1 scales vLLM between 1 and 2 replicas (the GPU NodePool's limit) on t
 - **Scaling on load can't absorb a burst shorter than the time to start a replica:** 6 minutes when AWS has capacity, 14 minutes here. It only helps load that keeps growing.
 - **Absorbing bursts takes capacity that's already running:** a spare replica (`minReplicaCount: 2`, another $0.80 an hour), or a lower target that adds one earlier, still minutes late.
 - **A replica that does join gets traffic only from new connections.** Clients that keep theirs open stay on the old replicas (`docs/failure-test.md`).
+
+## Scale to zero (analysed, not run)
+
+**Not done here: the first request after an idle spell would wait 6 to 14 minutes, against an SLO of 2 seconds to the first token.** KEDA keeps one replica, so a GPU runs from bootstrap to teardown. With the measured numbers, zero saves money only on long idle spells, and then only for clients that can wait minutes.
+
+| | Keep one replica | Scale to zero |
+| --- | --- | --- |
+| Idle cost | $0.80 an hour: $19 a day, $580 a month always on | none |
+| First request after idle | normal (TTFT p95 under 1 s) | 6.5 minutes for a cold start (`docs/cold-start.md`), 14 when AWS lacks g6 capacity |
+| Cost of each trip to zero | | about $0.15: KEDA's 5 minutes before scaling down, plus 6.5 minutes of start, both billed |
+| Cheaper on idle spells | shorter than about 12 minutes | longer than about 12 minutes |
+
+- **What a client sees at zero depends on what's in front of vLLM.** With only the Service, as now, there's no pod behind it, so connections are refused at once, as in the one-replica failure test. KEDA's HTTP add-on would hold requests and signal demand, but each would wait the full start, so clients need timeouts of 15 minutes or more.
+- **It suits work that can wait:** batch jobs, queues, evaluations. Interactive chat needs a replica that's already running.
+- **The cheaper middle ground is a schedule:** one replica during working hours, zero otherwise (KEDA's cron scaler). Eight hours on 22 days is $142 a month, against $580 always on.
+- **A faster start widens where zero makes sense.** Pulling the image is about 3 of the 6.5 minutes; a node image with vLLM already on it would remove that, leaving about 3.5 minutes. Missing AWS capacity can't be engineered away with on-demand GPUs.
