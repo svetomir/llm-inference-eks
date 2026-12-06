@@ -12,7 +12,7 @@ The SLO is TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms. The test r
 
 ## Results so far
 
-**Best: AWQ 4-bit weights with an FP8 KV cache, $0.25 per 1M output tokens within the SLO, 3.7× cheaper than BF16's $0.94, with no measurable loss on GSM8K.** It served 3.45 requests/s delivered against BF16's 0.93. Each result is bracketed by the lowest load it missed, which puts the gain between 2.7× and 4.0×.
+**Best: AWQ 4-bit weights with an FP8 KV cache, $0.25 per 1M output tokens within the SLO, 3.7× cheaper than BF16's $0.94, with no measurable loss on GSM8K.** It served 3.45 requests/s delivered against BF16's 0.93. Each result is bracketed by the lowest load it missed, which puts the gain between 2.7× and 4.0×. On spot capacity, priced but not run, it would cost $0.16 to $0.23 depending on the zone, in an instance type AWS reclaims often (see the last section).
 
 | Configuration | Change | Highest load within the SLO | Lowest load that missed | $ per 1M output tokens | GSM8K |
 | --- | --- | --- | --- | --- | --- |
@@ -102,3 +102,19 @@ AWQ plus `--kv-cache-dtype=fp8`: the KV cache is stored in FP8 (e4m3) without ca
 - **Prefill is unchanged:** TTFT p95 at concurrency 16 went from 1.94 to 1.90 s.
 - **SLO test: within the SLO up to 3.45 requests/s delivered, $0.25 per 1M output tokens,** against AWQ's 2.44. It misses at 3.69 delivered, on time per output token (144 ms; TTFT p95 is still 949 ms), so its limit lies between 3.45 and 3.69: $0.24 to $0.25. This run tested from the "2.5" sample up; AWQ passed everything below that with room to spare.
 - **Quality: 94.8% on GSM8K,** the same as AWQ: 6 problems lost and 10 gained against BF16 (p = 0.45). Three answers hit the 1,024-token limit, against none for AWQ, but none of them loops: they are long re-checks of three problems AWQ also got wrong, at 459 to 944 tokens. Median answer length is unchanged (297 tokens against 303).
+
+## Spot vs on-demand (`awq-kv-fp8`, priced, not run)
+
+AWS declined this account's spot quota for G instances, so spot is priced rather than run: the best configuration's measured throughput at the highest load it served within the SLO (884 output tokens/s at 3.45 requests/s), at g6.xlarge spot prices in the cluster's three zones (`aws ec2 describe-spot-price-history`, 2026-11-06 to 2026-12-06).
+
+| Zone (ID) | 30-day time-weighted mean | Below on-demand | Price on 2026-12-06 | $ per 1M output tokens at the mean |
+| --- | --- | --- | --- | --- |
+| us-east-1d (use1-az4) | $0.509/h | 37% | $0.737/h | 0.16 |
+| us-east-1b (use1-az1) | $0.558/h | 31% | $0.657/h | 0.18 |
+| us-east-1c (use1-az2) | $0.730/h | 9% | $0.744/h | 0.23 |
+| on-demand | $0.805/h | | | 0.25 |
+
+- **Spot would have cut $0.25 to $0.16 to $0.23 per 1M output tokens over the past month, depending on the zone; at the latest prices, $0.21 to $0.23.** AWS's Spot Instance Advisor lists a 49% saving for g6.xlarge in us-east-1; the price history of the cluster's zones shows 9 to 37%.
+- **g6.xlarge is in the Advisor's worst interruption band:** more than 20% of instances reclaimed in the past month (g6.2xlarge: 10 to 15%, for a 46% saving).
+- **Each interruption costs what the failure test measured** (`docs/failure-test.md`): about 6.5 minutes without service on one replica, a few in-flight requests on two. Spot's 2-minute warning is shorter than the cold start, so it can't hide the gap for a single replica.
+- **So spot only makes sense here with a second replica,** and the usual middle ground is one on-demand replica plus spot for the rest. On two replicas, swapping the second one to spot saves 5 to 18% ($1.31 to $1.53 an hour against $1.61), at these prices.
