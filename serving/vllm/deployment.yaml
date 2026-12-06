@@ -91,7 +91,7 @@ spec:
             - --kv-cache-dtype=fp8
             # Chunked-prefill experiment: tokens per step, which caps a long prompt's
             # chunk (vLLM doesn't log its default; 2048 by inference) (docs/optimizations.md).
-            - --max-num-batched-tokens=512
+            - --max-num-batched-tokens=8192
             - --port=8000
           env:
             - name: VLLM_API_KEY
