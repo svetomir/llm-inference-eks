@@ -55,3 +55,9 @@ timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,rate_per_s,r
 2026-12-06T12:25:07Z,awq-kv-fp8@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,3.25,390,299,0,1398,76544,89.4,856.5,490,954,116.7,150.3,False,0.261
 2026-12-06T12:27:25Z,awq-kv-fp8@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,3.5,420,315,0,1398,80640,92.8,869.1,526,1012,139.2,163.2,False,0.257
 2026-12-06T12:29:47Z,awq-kv-fp8@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,3.75,450,325,0,1398,83200,88.1,944.5,904,2755,233.6,274.6,False,0.237
+2026-12-06T12:41:26Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,0.5,60,50,0,1398,12800,97.3,131.6,478,867,28.0,32.7,True,1.699
+2026-12-06T12:43:27Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,0.75,90,65,0,1398,16640,84.5,196.9,494,907,34.6,49.2,True,1.135
+2026-12-06T12:45:50Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.0,120,98,0,1398,25088,105.1,238.6,498,1148,43.1,60.9,True,0.937
+2026-12-06T12:48:03Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.25,150,119,0,1398,30464,92.5,329.3,689,2059,62.3,114.0,False,0.679
+2026-12-06T12:50:19Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.5,180,146,0,1398,37376,85.9,435.3,1500,3733,171.9,246.2,False,0.514
+2026-12-06T12:52:58Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1.75,210,173,0,1398,44288,86.9,509.5,2662,26412,237.8,280.6,False,0.439

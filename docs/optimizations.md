@@ -118,3 +118,20 @@ AWS declined this account's spot quota for G instances, so spot is priced rather
 - **g6.xlarge is in the Advisor's worst interruption band:** more than 20% of instances reclaimed in the past month (g6.2xlarge: 10 to 15%, for a 46% saving).
 - **Each interruption costs what the failure test measured** (`docs/failure-test.md`): about 6.5 minutes without service on one replica, a few in-flight requests on two. Spot's 2-minute warning is shorter than the cold start, so it can't hide the gap for a single replica.
 - **So spot only makes sense here with a second replica,** and the usual middle ground is one on-demand replica plus spot for the rest. On two replicas, swapping the second one to spot saves 5 to 18% ($1.31 to $1.53 an hour against $1.61), at these prices.
+
+## Prefix caching (`@shared-prefix` workload)
+
+vLLM caches prompt prefixes by default, but the normal workload never shares one, so caching can't help there. This workload puts the same ~1,000-token block before every prompt, like a long system prompt: 1,398 tokens in all. The best configuration ran it with caching on (vLLM's default) and off (`--disable-prefix-caching`). vLLM caches in 64-token blocks, so 960 of each prompt's 1,398 tokens can be reused, a 69% hit rate; vLLM reported 68.7%.
+
+| Shared-prefix workload | Caching off | Caching on |
+| --- | --- | --- |
+| SLO: highest load within (lowest missed) | 0.93 requests/s (1.29) | 2.44 requests/s (3.34) |
+| $ per 1M output tokens | 0.94 | 0.36 |
+| TTFT p95 at concurrency 1 | 430 ms | 142 ms |
+| TTFT p95 at concurrency 16 | 6.63 s | 2.15 s |
+| Output tokens/s at concurrency 64 | 374 | 786 |
+
+- **Caching makes the shared block nearly free to prefill.** At concurrency 1, TTFT falls from 430 to 142 ms, close to the normal workload's 130 ms for a 394-token prompt. Without it, every request prefills all 1,398 tokens at about 3,300 tokens/s.
+- **It fits 2.6× the load within the SLO, at 62% lower cost.** Without caching the server first misses on TTFT (p95 2.06 s at 1.29 requests/s), because prefill saturates the GPU. With it, it misses on time per output token (117 ms at 3.34).
+- **A cached prefix still costs decode time.** Each step reads every request's whole KV cache, so against the normal workload, time per output token at concurrency 64 rises from 62 to 73 ms, and the SLO limit falls from 3.45 to 2.44 requests/s.
+- **The win depends on traffic sharing prefixes:** one system prompt across a service, few-shot templates, multi-turn chats where each turn repeats the ones before. With two replicas, it also depends on requests reaching the replica that already holds their prefix, which is what a prefix-aware router (the llm-d stretch) is for.
