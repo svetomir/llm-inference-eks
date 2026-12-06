@@ -62,6 +62,12 @@ SLO_COLUMNS = [
     "duration_s", "output_tokens_per_s", "ttft_p50_ms", "ttft_p95_ms", "tpot_p50_ms",
     "tpot_p95_ms", "meets_slo", "usd_per_1m_output_tokens",
 ]
+# Mixed workload only (bench/mixed.csv): one row per sweep level or SLO-test rate.
+MIXED_COLUMNS = [
+    "timestamp_utc", "config", "model", "test", "level", "delivered_per_s", "requests",
+    "long_requests", "ttft_p95_short_ms", "ttft_p95_long_ms", "itl_p50_ms", "itl_p99_ms",
+    "itl_max_ms",
+]
 
 WORDS = (
     "time year people way day man thing woman life child world school state family "
@@ -95,12 +101,24 @@ def make_shared_prefix(words: int) -> str:
     return "Reference notes: " + " ".join(rng.choice(WORDS) for _ in range(words)) + "\n\n"
 
 
+LONG_EVERY = 10  # mixed workload: every 10th prompt is long
+
+
+def is_long(args, index: int) -> bool:
+    return args.workload == "mixed" and index % LONG_EVERY == LONG_EVERY - 1
+
+
 def build_prompts(count: int, args, seed: int) -> list[str]:
     """The workload's prompts; for the default workload, exactly make_prompts'."""
     prompts = make_prompts(count, args.prompt_words, seed=seed)
     if args.workload == "shared-prefix":
         prefix = make_shared_prefix(args.prefix_words)
         prompts = [prefix + p for p in prompts]
+    elif args.workload == "mixed":
+        # Long prompts from their own seed, swapped in at fixed positions, so every run
+        # sends the same ones in the same places.
+        long_prompts = make_prompts(count // LONG_EVERY + 1, args.long_words, seed=seed + 50_000)
+        prompts = [long_prompts[i // LONG_EVERY] if is_long(args, i) else p for i, p in enumerate(prompts)]
     return prompts
 
 
@@ -133,9 +151,11 @@ def gpu_node_price(url: str) -> tuple[str, str, float | None]:
 
 
 async def one_request(client: AsyncOpenAI, model: str, prompt: str, output_tokens: int):
+    """Returns (start, first token, end, usage, gaps between streamed tokens in ms)."""
     start = time.perf_counter()
-    first = None
+    first = last = None
     usage = None
+    gaps = []
     stream = await client.completions.create(
         model=model,
         prompt=prompt,
@@ -146,38 +166,45 @@ async def one_request(client: AsyncOpenAI, model: str, prompt: str, output_token
         extra_body={"ignore_eos": True},
     )
     async for chunk in stream:
-        if first is None and chunk.choices and chunk.choices[0].text:
-            first = time.perf_counter()
+        if chunk.choices and chunk.choices[0].text:
+            now = time.perf_counter()
+            if first is None:
+                first = now
+            else:
+                gaps.append((now - last) * 1000)
+            last = now
         if chunk.usage:
             usage = chunk.usage
-    return start, first, time.perf_counter(), usage
+    return start, first, time.perf_counter(), usage, gaps
 
 
-async def run_level(client, model, prompts, concurrency, output_tokens) -> dict:
+async def run_level(client, model, prompts, concurrency, output_tokens):
+    """Returns (stats, [(prompt index, request result)] for completed requests)."""
     gate = asyncio.Semaphore(concurrency)
     results = []
 
-    async def worker(prompt):
+    async def worker(index, prompt):
         async with gate:
             try:
-                results.append(await one_request(client, model, prompt, output_tokens))
+                results.append((index, await one_request(client, model, prompt, output_tokens)))
             except Exception as error:  # noqa: BLE001 - count failures, keep the run going
-                results.append(error)
+                results.append((index, error))
 
     began = time.perf_counter()
-    await asyncio.gather(*(worker(p) for p in prompts))
+    await asyncio.gather(*(worker(i, p) for i, p in enumerate(prompts)))
     duration = time.perf_counter() - began
 
-    done = [r for r in results if not isinstance(r, Exception) and r[1] is not None and r[3]]
-    ttft = [(first - start) * 1000 for start, first, _, _ in done]
+    indexed = [(i, r) for i, r in results if not isinstance(r, Exception) and r[1] is not None and r[3]]
+    done = [r for _, r in indexed]
+    ttft = [(first - start) * 1000 for start, first, *_ in done]
     tpot = [
         (end - first) * 1000 / (usage.completion_tokens - 1)
-        for _, first, end, usage in done
+        for _, first, end, usage, _ in done
         if usage.completion_tokens > 1
     ]
-    output = sum(usage.completion_tokens for *_, usage in done)
-    prompt_tokens = [usage.prompt_tokens for *_, usage in done]
-    return {
+    output = sum(usage.completion_tokens for _, _, _, usage, _ in done)
+    prompt_tokens = [usage.prompt_tokens for _, _, _, usage, _ in done]
+    stats = {
         "requests": len(prompts),
         "failed": len(prompts) - len(done),
         "prompt_tokens": round(sum(prompt_tokens) / len(prompt_tokens)) if prompt_tokens else None,
@@ -189,43 +216,46 @@ async def run_level(client, model, prompts, concurrency, output_tokens) -> dict:
         "ttft_p95_ms": round(percentile(ttft, 95)) if ttft else None,
         "tpot_p50_ms": round(percentile(tpot, 50), 1) if tpot else None,
     }
+    return stats, indexed
 
 
-async def run_rate(client, model, prompts, rate, output_tokens, warmup_s, seed) -> dict:
+async def run_rate(client, model, prompts, rate, output_tokens, warmup_s, seed):
     """Open loop: requests arrive as a Poisson process at `rate` per second, so an
-    overloaded server shows up as a growing queue rather than a client that waits."""
+    overloaded server shows up as a growing queue rather than a client that waits.
+    Returns (stats, [(prompt index, request result)] for measured, completed requests)."""
     rng = random.Random(seed)
     offsets = list(itertools.accumulate(rng.expovariate(rate) for _ in prompts))
     began = time.perf_counter()
     results = []
 
-    async def arrive(offset, prompt):
+    async def arrive(index, offset, prompt):
         await asyncio.sleep(max(0.0, began + offset - time.perf_counter()))
         try:
-            _, first, end, usage = await one_request(client, model, prompt, output_tokens)
+            _, first, end, usage, gaps = await one_request(client, model, prompt, output_tokens)
         except Exception as error:  # noqa: BLE001 - count failures, keep the run going
-            results.append((offset, error))
+            results.append((index, offset, error))
         else:
             # Latency from the scheduled arrival, so a late client can't hide queueing.
-            results.append((offset, (began + offset, first, end, usage)))
+            results.append((index, offset, (began + offset, first, end, usage, gaps)))
 
-    await asyncio.gather(*(arrive(o, p) for o, p in zip(offsets, prompts)))
+    await asyncio.gather(*(arrive(i, o, p) for i, (o, p) in enumerate(zip(offsets, prompts))))
 
     # Requests arriving during the warm-up fill an idle server; only later ones count.
-    measured = [r for offset, r in results if offset >= warmup_s]
-    done = [r for r in measured if not isinstance(r, Exception) and r[1] is not None and r[3]]
-    ttft = [(first - start) * 1000 for start, first, _, _ in done]
+    measured = [(i, r) for i, offset, r in results if offset >= warmup_s]
+    indexed = [(i, r) for i, r in measured if not isinstance(r, Exception) and r[1] is not None and r[3]]
+    done = [r for _, r in indexed]
+    ttft = [(first - start) * 1000 for start, first, *_ in done]
     tpot = [
         (end - first) * 1000 / (usage.completion_tokens - 1)
-        for _, first, end, usage in done
+        for _, first, end, usage, _ in done
         if usage.completion_tokens > 1
     ]
-    output = sum(usage.completion_tokens for *_, usage in done)
-    prompt_tokens = [usage.prompt_tokens for *_, usage in done]
+    output = sum(usage.completion_tokens for _, _, _, usage, _ in done)
+    prompt_tokens = [usage.prompt_tokens for _, _, _, usage, _ in done]
     # Output tokens over the time they arrived in: the load the node took on. Close to
     # rate x 256 when the server keeps up; rows that miss the SLO overstate it.
     window = offsets[-1] - warmup_s
-    return {
+    stats = {
         "requests": len(prompts),
         "measured": len(measured),
         "failed": len(measured) - len(done),
@@ -238,6 +268,39 @@ async def run_rate(client, model, prompts, rate, output_tokens, warmup_s, seed) 
         "tpot_p50_ms": round(percentile(tpot, 50), 1) if tpot else None,
         "tpot_p95_ms": round(percentile(tpot, 95), 1) if tpot else None,
     }
+    return stats, indexed
+
+
+def mixed_row(args, model, test, level, delivered, indexed) -> dict:
+    """Mixed workload: TTFT for short and long prompts apart, and the gaps between streamed
+    tokens, whose tail shows decode stalling while a long prompt is prefilled."""
+    short = [(r[1] - r[0]) * 1000 for i, r in indexed if not is_long(args, i)]
+    long_ = [(r[1] - r[0]) * 1000 for i, r in indexed if is_long(args, i)]
+    gaps = [g for _, r in indexed for g in r[4]]
+    return {
+        "timestamp_utc": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+        "config": args.config,
+        "model": model,
+        "test": test,
+        "level": level,
+        "delivered_per_s": round(delivered, 3),
+        "requests": len(indexed),
+        "long_requests": len(long_),
+        "ttft_p95_short_ms": round(percentile(short, 95)) if short else None,
+        "ttft_p95_long_ms": round(percentile(long_, 95)) if long_ else None,
+        "itl_p50_ms": round(percentile(gaps, 50), 1) if gaps else None,
+        "itl_p99_ms": round(percentile(gaps, 99), 1) if gaps else None,
+        "itl_max_ms": round(max(gaps), 1) if gaps else None,
+    }
+
+
+def print_mixed(row: dict) -> None:
+    print(f"  short TTFT p95 {row['ttft_p95_short_ms']} ms, long TTFT p95 {row['ttft_p95_long_ms']} ms "
+          f"({row['long_requests']} long), token gaps p50 {row['itl_p50_ms']} p99 {row['itl_p99_ms']} "
+          f"max {row['itl_max_ms']} ms", flush=True)
+    line = io.StringIO()
+    csv.DictWriter(line, fieldnames=MIXED_COLUMNS, lineterminator="").writerow(row)
+    print(f"MIXED,{line.getvalue()}", flush=True)
 
 
 async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -> None:
@@ -246,7 +309,7 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
         seed = args.seed + 10_000 + round(rate * 100)
         prompts = build_prompts(count, args, seed)
         print(f"rate {rate}/s: {count} requests", flush=True)
-        stats = await run_rate(client, model, prompts, rate, args.output_tokens, args.warmup_s, seed)
+        stats, indexed = await run_rate(client, model, prompts, rate, args.output_tokens, args.warmup_s, seed)
         p95, tpot = stats["ttft_p95_ms"], stats["tpot_p50_ms"]
         meets = (
             stats["measured"] > 0 and stats["failed"] == 0
@@ -280,6 +343,8 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
         line = io.StringIO()
         csv.DictWriter(line, fieldnames=SLO_COLUMNS, lineterminator="").writerow(row)
         print(f"SLO,{line.getvalue()}", flush=True)
+        if args.workload == "mixed":
+            print_mixed(mixed_row(args, model, "slo", rate, delivered, indexed))
         if p95 is None or p95 > args.stop_ttft_ms:
             print(f"stopping: TTFT p95 is past {args.stop_ttft_ms:.0f} ms", flush=True)
             break
@@ -296,10 +361,12 @@ async def main() -> int:
     # 390 words measured 394 prompt tokens with Qwen3's tokenizer. Keep it fixed: the
     # baseline in bench/results.csv used it.
     parser.add_argument("--prompt-words", type=int, default=390, help="about 400 prompt tokens")
-    parser.add_argument("--workload", choices=["random", "shared-prefix"], default="random",
+    parser.add_argument("--workload", choices=["random", "shared-prefix", "mixed"], default="random",
                         help="random: no shared prefixes (every baseline run); shared-prefix: "
-                             "the same --prefix-words block before every prompt")
+                             "the same --prefix-words block before every prompt; mixed: every "
+                             "10th prompt --long-words long")
     parser.add_argument("--prefix-words", type=int, default=1000, help="shared-prefix: about 1,000 tokens")
+    parser.add_argument("--long-words", type=int, default=6000, help="mixed: about 6,000 tokens")
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")
@@ -335,7 +402,7 @@ async def main() -> int:
         count = max(10, 2 * concurrency)
         prompts = build_prompts(count, args, args.seed + concurrency)
         print(f"concurrency {concurrency}: {count} requests", flush=True)
-        stats = await run_level(client, model, prompts, concurrency, args.output_tokens)
+        stats, indexed = await run_level(client, model, prompts, concurrency, args.output_tokens)
         cost = (
             round(usd_per_hour / (stats["output_tokens_per_s"] * 3600) * 1_000_000, 3)
             if usd_per_hour and stats["output_tokens_per_s"]
@@ -358,6 +425,8 @@ async def main() -> int:
         line = io.StringIO()
         csv.DictWriter(line, fieldnames=COLUMNS, lineterminator="").writerow(row)
         print(f"RESULT,{line.getvalue()}", flush=True)
+        if args.workload == "mixed":
+            print_mixed(mixed_row(args, model, "sweep", concurrency, stats["requests_per_s"], indexed))
     return 0
 
 

@@ -117,7 +117,7 @@ grep '^SLO,' /tmp/slo-test.log \
 
 Watch it with `kubectl -n serving logs -f job/slo-test` from a second terminal, as with the load test. Send vLLM nothing else while either test runs, including the quality check below: extra requests change the latencies being measured.
 
-Both jobs take a `WORKLOAD`: `random` (the default, every baseline run) or `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching. The CSVs have no workload column, so label those runs `<config>@shared-prefix`, swapping both values as you apply:
+Both jobs take a `WORKLOAD`: `random` (the default, every baseline run), `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching, or `mixed`, where every 10th prompt is ~6,000 tokens, for chunked prefill. `mixed` also prints a `MIXED` line per level, with TTFT for short and long prompts apart and the gaps between streamed tokens; append those to `bench/mixed.csv` with `grep '^MIXED,' … | cut -d, -f2-`. The CSVs have no workload column, so label those runs `<config>@<workload>`, swapping both values as you apply:
 
 ```bash
 sed -e 's/value: baseline-bf16/value: awq-kv-fp8@shared-prefix/' \
