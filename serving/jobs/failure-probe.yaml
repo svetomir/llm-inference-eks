@@ -1,0 +1,50 @@
+# Runs bench/failure_probe.py against vLLM from inside the cluster while a GPU node is
+# terminated (serving/README.md, "Failure test"): one request per second for 15 minutes
+# through the vllm Service, logging each one's outcome. Applied by hand, from the same
+# ConfigMap as load-test.yaml, which must hold both scripts. Runs on a cpu node, never
+# on the GPU node being terminated.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: failure-probe
+  namespace: serving
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        pool: cpu
+      containers:
+        - name: failure-probe
+          image: python:3.12-slim
+          env:
+            - name: CONFIG
+              value: awq-kv-fp8
+            # vLLM replicas during the test: set with `kubectl scale` before applying.
+            - name: REPLICAS
+              value: "1"
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+          command: ["bash", "-euo", "pipefail", "-c"]
+          args:
+            - |
+              pip install --quiet --no-cache-dir "openai>=1.50"
+              python /bench/failure_probe.py --config "$CONFIG" --replicas "$REPLICAS"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: script
+              mountPath: /bench
+      volumes:
+        - name: script
+          configMap:
+            name: load-test-script

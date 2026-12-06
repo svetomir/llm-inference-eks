@@ -76,6 +76,7 @@ Load test (`bench/load_test.py`), from inside the cluster so laptop latency stay
 ```bash
 kubectl -n serving create configmap load-test-script \
   --from-file=bench/load_test.py \
+  --from-file=bench/failure_probe.py \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n serving delete job load-test --ignore-not-found
 kubectl apply -f serving/jobs/load-test.yaml
@@ -121,6 +122,58 @@ Quality check (`bench/quality.py`), from the laptop through the port-forward. It
 ```bash
 uv run bench/quality.py --config baseline-bf16
 uv run bench/quality.py --config fp8 --ref baseline-bf16
+```
+
+## Failure test
+
+What a client sees when a GPU node disappears, with one replica and then two. GPU nodes are on-demand only, so a spot interruption can't be triggered; terminating the instance stands in for it, without the 2-minute warning spot would give, so it's the worst case. `bench/failure_probe.py` sends one request per second for 15 minutes through the `vllm` Service from a `cpu` node, with no retries, and records each request's outcome.
+
+1. Set the replicas and wait until every vLLM pod is `1/1 Running` (two replicas use both GPUs the NodePool allows):
+
+   ```bash
+   kubectl -n serving scale deployment vllm --replicas=1
+   kubectl -n serving get pods -l app=vllm -w
+   ```
+
+2. Start the probe, with the ConfigMap holding both scripts (the load-test block above). The job records 1 replica:
+
+   ```bash
+   kubectl -n serving delete job failure-probe --ignore-not-found
+   kubectl apply -f serving/jobs/failure-probe.yaml
+   kubectl -n serving logs -f job/failure-probe
+   ```
+
+3. When the probe's log says so, at about 2 minutes, terminate the instance under a vLLM pod, from a second terminal:
+
+   ```bash
+   node="$(kubectl -n serving get pod -l app=vllm \
+     -o jsonpath='{.items[0].spec.nodeName}')"
+   id="$(kubectl get node "$node" \
+     -o jsonpath='{.spec.providerID}' | cut -d/ -f5)"
+   date -u +%FT%TZ
+   aws ec2 terminate-instances --instance-ids "$id"
+   ```
+
+   Watch the recovery with `kubectl -n serving get pods -l app=vllm -o wide -w` and `kubectl get nodeclaims -w`.
+
+4. When the probe ends, save its records at once (its `cpu` node can go a minute later):
+
+   ```bash
+   kubectl -n serving wait job/failure-probe \
+     --for=condition=complete --timeout=30m
+   kubectl -n serving logs job/failure-probe > /tmp/failure.log
+   mkdir -p bench/failure
+   grep '^PROBE,' /tmp/failure.log | cut -d, -f2- \
+     > "bench/failure/awq-kv-fp8-1-replica-$(date -u +%Y%m%dT%H%M%SZ).csv"
+   grep '^SUMMARY,' /tmp/failure.log \
+     | cut -d, -f2- >> bench/failure.csv
+   ```
+
+For two replicas, scale to 2 in step 1, name the file `…-2-replicas-…` in step 4, and in step 2 apply the job with the count swapped:
+
+```bash
+sed 's/value: "1"/value: "2"/' \
+  serving/jobs/failure-probe.yaml | kubectl apply -f -
 ```
 
 Stop GPU spending without destroying the cluster:
