@@ -28,6 +28,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -141,6 +142,12 @@ def first_token_seconds(api_key: str, model: str) -> tuple[float, datetime]:
         forward.terminate()
 
 
+def public_image(image: str) -> str:
+    """The image as written to the CSV, which goes into Git: an ECR registry name holds
+    the account ID, so keep only that it came from ECR, and the region."""
+    return re.sub(r"^\d{12}\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/", r"ecr.\1/", image)
+
+
 def image_pull_seconds(pod_name: str, image: str) -> float:
     events = kget(
         "events", "-n", NAMESPACE, "--field-selector", f"involvedObject.name={pod_name}"
@@ -159,7 +166,7 @@ def image_pull_seconds(pod_name: str, image: str) -> float:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--warm", action="store_true", help="keep the GPU node; time a pod start only")
-    parser.add_argument("--model", default="qwen3-8b", help="served model name")
+    parser.add_argument("--model", help="served model name; default: the deployment's --served-model-name")
     args = parser.parse_args()
 
     api_key = os.environ.get("VLLM_API_KEY")
@@ -168,7 +175,14 @@ def main() -> int:
         return 1
 
     deployment = kget("deployment", DEPLOYMENT, "-n", NAMESPACE)
-    image = next(c["image"] for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "vllm")
+    container = next(c for c in deployment["spec"]["template"]["spec"]["containers"] if c["name"] == "vllm")
+    image = container["image"]
+    # Read from the spec rather than asked of vLLM, so no extra request lands in the timing.
+    if args.model is None:
+        names = [a.split("=", 1)[1] for a in container.get("args", []) if a.startswith("--served-model-name=")]
+        if not names:
+            sys.exit("no --served-model-name= in the vllm container's args; pass --model")
+        args.model = names[0]
 
     print("scaling vLLM to 0")
     scale(0)
@@ -214,7 +228,7 @@ def main() -> int:
     row = {
         "timestamp_utc": f"{scaled_at:%Y-%m-%dT%H:%M:%SZ}",
         "model": args.model,
-        "image": image,
+        "image": public_image(image),
         "instance_type": node_labels.get("node.kubernetes.io/instance-type"),
         "capacity_type": node_labels.get("karpenter.sh/capacity-type"),
         "warm_node": warm_node,

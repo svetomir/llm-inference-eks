@@ -22,6 +22,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `nvidia-device-plugin` | `https://nvidia.github.io/k8s-device-plugin` | 0.20.2 | 0 |
 | `karpenter` | `oci://public.ecr.aws/karpenter/karpenter` | 1.15.3 | 1 |
 | `karpenter-nodepools` | `platform/karpenter/` in this repo | the tracked revision | 2 |
+| `keda` | `https://kedacore.github.io/charts` | 2.21.1 | 2 |
 | `serving` | `serving/vllm/` in this repo (runbook in `serving/README.md`) | the tracked revision | 3 |
 | `kube-prometheus-stack` | `https://prometheus-community.github.io/helm-charts` | 94.4.2 | 3 |
 | `dcgm-exporter` | `https://nvidia.github.io/dcgm-exporter/helm-charts` | 4.10.0 | 4 |

@@ -1,0 +1,28 @@
+# KEDA scales vLLM between 1 and 2 replicas (the GPU NodePool's limit) on the requests
+# it's running, summed across replicas from Prometheus, with a target of 40 per replica.
+# The best configuration (docs/optimizations.md) runs about 25 at 2.4 requests/s and
+# about 70 at 3.4, near its SLO limit, so 40 adds a replica before the limit; a new one
+# takes about 6.5 minutes to serve (docs/cold-start.md). Not the waiting count: with room
+# for about 255 requests in its KV cache, vLLM queues almost nothing even past the limit.
+#
+# While this exists, KEDA owns the replica count, and `kubectl scale` is undone within
+# seconds. bench/cold_start.py needs it removed first.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: vllm
+  namespace: serving
+spec:
+  scaleTargetRef:
+    name: vllm
+  minReplicaCount: 1
+  maxReplicaCount: 2
+  pollingInterval: 15
+  # Scaling down waits for 5 minutes of lower load (the HPA's default stabilization), so
+  # a short lull doesn't drop a replica that took minutes to start.
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://kps-prometheus.monitoring:9090
+        query: sum(vllm:num_requests_running)
+        threshold: "40"

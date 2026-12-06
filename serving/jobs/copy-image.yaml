@@ -1,0 +1,65 @@
+# Copies the vLLM image from Docker Hub to the ECR repository infra/bootstrap created,
+# once per vLLM version, so GPU nodes pull it in the region (serving/README.md). Applied
+# by hand; no Argo CD app syncs this directory. Runs on a Graviton cpu node: crane copies
+# the amd64 image between registries without running it. The registry name holds the
+# account ID, so the job works it out instead of reading it from Git.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: copy-vllm-image
+  namespace: serving
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      serviceAccountName: image-copy
+      restartPolicy: Never
+      nodeSelector:
+        pool: cpu
+      containers:
+        - name: copy
+          image: python:3.12-slim
+          env:
+            # Must match the tag in serving/vllm/deployment.yaml.
+            - name: TAG
+              value: v0.34.0
+            - name: REPOSITORY
+              value: vllm/vllm-openai
+            - name: AWS_REGION
+              value: us-east-1
+            # crane's release archives and the SHA-256 sums its release publishes.
+            - name: CRANE_VERSION
+              value: v0.22.1
+            - name: CRANE_SHA256_ARM64
+              value: 898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
+            - name: CRANE_SHA256_X86_64
+              value: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          command: ["bash", "-euo", "pipefail", "-c"]
+          args:
+            - |
+              pip install --quiet --no-cache-dir awscli
+              case "$(uname -m)" in
+                aarch64) asset=arm64 sum="$CRANE_SHA256_ARM64" ;;
+                x86_64) asset=x86_64 sum="$CRANE_SHA256_X86_64" ;;
+                *) echo "unsupported architecture $(uname -m)"; exit 1 ;;
+              esac
+              url="https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_$asset.tar.gz"
+              python -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], "/tmp/crane.tgz")' "$url"
+              echo "$sum  /tmp/crane.tgz" | sha256sum -c -
+              tar -xzf /tmp/crane.tgz -C /tmp crane
+              # --region on every call: pip's AWS CLI (v1) reads AWS_DEFAULT_REGION, not AWS_REGION.
+              account="$(aws sts get-caller-identity --region "$AWS_REGION" --query Account --output text)"
+              registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+              # Into a variable first, so a failed login stops the job instead of logging in empty.
+              password="$(aws ecr get-login-password --region "$AWS_REGION")"
+              printf '%s' "$password" | /tmp/crane auth login "$registry" -u AWS --password-stdin
+              # Only the amd64 image: GPU nodes are amd64, and other platforms would add size.
+              /tmp/crane copy --platform linux/amd64 "docker.io/$REPOSITORY:$TAG" "$registry/$REPOSITORY:$TAG"
+              echo "copied $REPOSITORY:$TAG, digest $(/tmp/crane digest "$registry/$REPOSITORY:$TAG")"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 2Gi

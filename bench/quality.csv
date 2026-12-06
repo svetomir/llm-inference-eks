@@ -1,0 +1,8 @@
+timestamp_utc,config,model,problems,correct,accuracy,truncated,failed,ref_config,lost_vs_ref,gained_vs_ref
+2026-12-04T14:41:42Z,baseline-bf16,qwen3-8b,250,236,0.944,0,0,,,
+2026-12-04T14:45:35Z,baseline-bf16,qwen3-8b,250,233,0.932,1,0,baseline-bf16,4,1
+2026-12-04T15:17:57Z,fp8,qwen3-8b-fp8,250,229,0.916,1,0,baseline-bf16,6,2
+2026-12-04T16:25:32Z,fp8-triton,qwen3-8b-fp8,250,236,0.944,0,0,baseline-bf16,4,7
+2026-12-04T16:59:33Z,fp8,qwen3-8b-fp8,250,231,0.924,0,0,baseline-bf16,6,4
+2026-12-04T17:21:58Z,awq,qwen3-8b-awq,250,237,0.948,0,0,baseline-bf16,6,10
+2026-12-04T18:17:02Z,awq-kv-fp8,qwen3-8b-awq,250,237,0.948,3,0,baseline-bf16,6,10

@@ -9,6 +9,7 @@ The long-lived stack, applied once by hand and kept when the cluster is destroye
 - **`llm-inference/argocd-github-app` secret**: the GitHub App Argo CD reads this repo with. Same rule; set the value as in `platform/README.md`.
 - **`llm-inference/vllm-api-key` secret**: the key vLLM requires on every request. Same rule; set the value as in `serving/README.md`.
 - **Model bucket** (`models.tf`): weights copied once from Hugging Face, so cluster sessions never download them again. Private, TLS only, SSE-S3.
+- **vLLM image repository** (`ecr.tf`): `vllm/vllm-openai`, copied once from Docker Hub by `serving/jobs/copy-image.yaml`, so GPU nodes pull it in the region. Immutable tags, scanned on push, the two newest images kept (about $2 a month).
 
 State lives in an existing S3 bucket under `llm-inference-eks/bootstrap/`.
 

@@ -1,0 +1,3 @@
+timestamp_utc,config,model,replicas,scenario,rate_per_s,duration_s,requests,failed,error_rate,first_failure_s,last_failure_s,longest_outage_s,recovery_s,ttft_p50_ms,ttft_p95_ms
+2026-12-06T10:48:22Z,awq-kv-fp8,qwen3-8b-awq,1,terminate-instance,1.0,900,900,386,0.4289,151.0,536.0,386.0,386.0,168,182
+2026-12-06T11:11:44Z,awq-kv-fp8,qwen3-8b-awq,2,terminate-instance,1.0,900,900,3,0.0033,125.0,129.0,2.0,5.0,170,185

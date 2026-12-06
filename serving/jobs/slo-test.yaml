@@ -1,0 +1,56 @@
+# Runs bench/load_test.py's SLO test against vLLM from inside the cluster: requests
+# arrive at random (Poisson) at each rate in RATES, and each rate's row records whether
+# it meets the SLO in AGENTS.md. Applied by hand (serving/README.md), from the same
+# ConfigMap as load-test.yaml. Stops raising the rate once TTFT p95 passes 10 s, so a
+# run takes about 2.5 minutes per rate it reaches.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: slo-test
+  namespace: serving
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        pool: cpu
+      containers:
+        - name: slo-test
+          image: python:3.12-slim
+          env:
+            - name: CONFIG
+              value: baseline-bf16
+            # Requests per second, in 0.25 steps up to past the highest peak so far (AWQ with
+            # an FP8 KV cache, 3.55/s in the sweep). 2.75 and 3.25 joined after the fp8
+            # runs, 3.5 and 3.75 after awq; each rate has its own seed, so adding rates
+            # doesn't change the others' arrivals.
+            - name: RATES
+              value: "0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75"
+            # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
+            - name: WORKLOAD
+              value: random
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+          command: ["bash", "-euo", "pipefail", "-c"]
+          args:
+            - |
+              pip install --quiet --no-cache-dir "openai>=1.50"
+              python /bench/load_test.py --config "$CONFIG" --rates "$RATES" --workload "$WORKLOAD"
+          resources:
+            requests:
+              cpu: "2"
+              memory: 1Gi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: script
+              mountPath: /bench
+      volumes:
+        - name: script
+          configMap:
+            name: load-test-script

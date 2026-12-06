@@ -62,6 +62,12 @@ variable "models_bucket" {
   default     = "llm-inference-eks-models-x7k2p9"
 }
 
+variable "vllm_image_repository" {
+  description = "ECR repository for the vLLM image, named after its Docker Hub path. infra/cluster, scripts/bootstrap.sh and serving/jobs/copy-image.yaml use the same name."
+  type        = string
+  default     = "vllm/vllm-openai"
+}
+
 variable "budget_email" {
   description = "Email address that receives budget alerts. Sensitive, so plans posted on pull requests don't show it."
   type        = string

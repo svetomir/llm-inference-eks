@@ -4,24 +4,26 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 3 is done (2026-12-04). Prometheus, Grafana, the DCGM exporter and OpenCost run from `platform/`, and the **vLLM serving** dashboard shows latency, queue, KV cache, GPU and $ per 1M output tokens. The BF16 baseline is in `bench/results.csv` and `docs/baseline.md`: $1.07 per 1M output tokens at concurrency 16 (2 s p95 TTFT), and a KV-cache wall near 29 concurrent requests. Weekend 4 (optimizations) is next.
+Weekend 4 is done (2026-12-06) on branch `optimize`, not yet merged. The best configuration, Qwen3-8B-AWQ with an FP8 KV cache, costs $0.25 per 1M output tokens within the SLO (TTFT p95 ≤ 2 s, time per output token p50 ≤ 100 ms, under random arrivals), against BF16's $0.94: 3.7× cheaper, with no measurable loss on GSM8K (`docs/optimizations.md`). Also measured: FP8 kernels on the L4, spot pricing, prefix caching, chunked prefill (`docs/optimizations.md`); one replica vs two under node loss (`docs/failure-test.md`); the cold start with the image from ECR (`docs/cold-start.md`); KEDA, and scale to zero analysed, not run (`docs/autoscaling.md`). Weekend 5 (publish) is next.
+
+Weekend 3 is done (2026-12-04). Prometheus, Grafana, the DCGM exporter and OpenCost run from `platform/`, and the **vLLM serving** dashboard shows latency, queue, KV cache, GPU and $ per 1M output tokens. The BF16 baseline is in `bench/results.csv` and `docs/baseline.md`: $1.07 per 1M output tokens at concurrency 16 (2 s p95 TTFT), and a KV-cache wall near 29 concurrent requests.
 
 Weekend 2 is done (2026-12-04). vLLM serves Qwen3-8B (`serving/`), streaming works through the OpenAI client, and the first cold start took 7 min 51 s, broken down in `docs/cold-start.md`.
 
 Weekend 1 is done (2026-12-04). `infra/bootstrap` stays applied. A session applies `infra/cluster`, runs `scripts/bootstrap.sh`, and ends with `scripts/teardown.sh` then destroy, which removed all 90 resources cleanly. kubectl reaches the private endpoint over Tailscale. A GPU pod made Karpenter launch an on-demand g6 node, and `nvidia-smi` saw the L4 (driver 580, CUDA 13.0).
 
-AWS declined the spot quota for G instances (2026-12-04), so GPU nodes are on-demand only. In weekend 4, spot applies to the `cpu` NodePool (Standard spot quota: 256 vCPU), and the spot-loss failure test needs a stand-in for the GPU node, such as deleting the node or triggering a Karpenter disruption.
+AWS declined the spot quota for G instances (2026-12-04), so GPU nodes are on-demand only. Spot runs only the `cpu` NodePool (Standard spot quota: 256 vCPU); for GPUs, weekend 4 priced spot from its price history instead of running it, and the failure test terminated an on-demand instance as the stand-in for a spot interruption.
 
 ## Layout
 
 | Path | Holds |
 | --- | --- |
-| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the model bucket, and empty Secrets Manager secrets (Tailscale, Argo CD's GitHub App, vLLM API key). Kept between sessions. |
+| `infra/bootstrap/` | Terraform applied once by hand: GitHub OIDC provider, plan-only CI role, budget alerts, the model bucket, the vLLM image repository (ECR), and empty Secrets Manager secrets (Tailscale, Argo CD's GitHub App, vLLM API key). Kept between sessions. |
 | `infra/cluster/` | Terraform for VPC, EKS, the Tailscale router, and the AWS side of Karpenter, ESO and serving (IAM, Pod Identity). Destroyed after every session. |
-| `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, and later KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
+| `platform/` | Everything in the cluster, synced by Argo CD: the app of apps (`apps/`, a Helm chart with one Application per component), Karpenter NodePools, KEDA, kube-prometheus-stack, DCGM exporter, OpenCost. Runbook in `platform/README.md`. |
 | `scripts/` | Session scripts the human runs: `bootstrap.sh` (External Secrets Operator, Argo CD and the root app, after apply) and `teardown.sh` (removes Karpenter's nodes, before destroy). |
-| `serving/` | vLLM on one GPU (`vllm/`, synced by Argo CD; 0 replicas in Git, scaled by hand) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3). Runbook in `serving/README.md`. |
-| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), and `load_test.py` (in the cluster via `serving/jobs/load-test.yaml`; rows go to `results.csv`). |
+| `serving/` | vLLM, one GPU per replica (`vllm/`, synced by Argo CD; KEDA keeps 1 to 2 replicas, `vllm/scaledobject.yaml`, so a bootstrap starts a GPU node) and one-off jobs applied by hand (`jobs/`, such as copying a model to S3 or the vLLM image to ECR). Runbook in `serving/README.md`. |
+| `bench/` | Python scripts: `smoke_test.py` and `cold_start.py` (laptop, `uv run`; cold starts go to `cold_start.csv`), `load_test.py` (in the cluster via `serving/jobs/load-test.yaml` and `slo-test.yaml`; rows go to `results.csv` and `slo.csv`), `failure_probe.py` (in the cluster via `serving/jobs/failure-probe.yaml`; rows go to `failure.csv`), and `quality.py` (laptop; GSM8K accuracy, rows go to `quality.csv`). |
 | `docs/` | Write-up, runbook and architecture notes. |
 | `.github/workflows/` | `checks.yml`: the git hooks plus a gitleaks scan on every pull request. `terraform-plan.yml`: plans each stack in its matrix and posts the plan as a pull request comment. Add new stacks to that matrix. |
 
@@ -67,8 +69,10 @@ This repo will be public.
 
 - Model: Qwen3-8B in BF16 as the baseline, and Qwen's official `Qwen3-8B-FP8` and `Qwen3-8B-AWQ` for the quantization runs. Every request disables thinking (`chat_template_kwargs: {"enable_thinking": false}`).
 - Record the GPU instance type and capacity type with every run; cost per token depends on them.
-- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16 and 64. `bench/load_test.py` does this: fixed seeded prompts of ~400 tokens (394 measured), 256 output tokens each, run from inside the cluster. Keep its defaults across runs.
-- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. Cold-start runs go to `bench/cold_start.csv`. Never edit past rows in either.
+- Change one setting per run, then rerun the same prompt set at concurrency 1, 4, 16, 32 and 64 (32 since weekend 4; earlier runs have no 32 row). `bench/load_test.py` does this: fixed seeded prompts of ~400 tokens (394 measured), 256 output tokens each, run from inside the cluster. Keep its defaults across runs. The exceptions are the workload experiments: `--workload shared-prefix` for prefix caching (a shared ~1,000-token block before each prompt) and `--workload mixed` for chunked prefill (every 10th prompt ~6,000 tokens; its extra stats go to `bench/mixed.csv`). Label those runs `<config>@<workload>`.
+- Latency limit (SLO): TTFT p95 ≤ 2 s and time per output token p50 ≤ 100 ms, under random arrivals. Every configuration also runs the SLO test (`bench/load_test.py --rates`, job `serving/jobs/slo-test.yaml`): Poisson arrivals at rising rates. A rate's random sample can deliver 15% more or less than its nominal rate within the measured window, so judge on the load actually delivered, `measured / duration_s`. A configuration's result is the highest delivered load among rows that meet both, priced by that row's `usd_per_1m_output_tokens`, with the lowest delivered load that missed as the other end of its bracket. Every configuration gets the same samples (one fixed seed per rate). The concurrency sweep starts N requests at once, so its TTFT measures a burst: report it, but don't judge the SLO on it.
+- Every change that alters the math (model, KV-cache dtype, linear kernel) also runs `bench/quality.py` (the first 250 GSM8K test problems, thinking off, greedy) with `--ref baseline-bf16`, and reports the answers lost and gained.
+- Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. SLO tests go to `bench/slo.csv`, failure tests to `bench/failure.csv` (per-request records in `bench/failure/`), cold-start runs to `bench/cold_start.csv`, quality runs to `bench/quality.csv` (per-problem results in `bench/quality/`). Never edit past rows in any of them.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
 ### Scope

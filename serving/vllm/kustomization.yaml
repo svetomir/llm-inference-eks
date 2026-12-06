@@ -1,0 +1,12 @@
+# Kustomize only so Argo CD can swap the vLLM image for the copy in ECR
+# (platform/apps/templates/serving.yaml) without the account ID in Git. Without that
+# override, the deployment's own image, from Docker Hub, is used.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - api-key.yaml
+  - aws-cli-config.yaml
+  - deployment.yaml
+  - scaledobject.yaml
+  - service.yaml
+  - serviceaccounts.yaml

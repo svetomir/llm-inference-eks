@@ -1,6 +1,6 @@
 # serving
 
-vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) (BF16) on one NVIDIA L4, through the OpenAI-compatible API. Argo CD syncs `vllm/` as the `serving` app.
+vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVIDIA L4, through the OpenAI-compatible API: BF16 for the baseline, or the [FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8) or [AWQ](https://huggingface.co/Qwen/Qwen3-8B-AWQ) variant named at the top of `vllm/deployment.yaml`. Argo CD syncs `vllm/` as the `serving` app.
 
 | Path | Holds | Applied by |
 | --- | --- | --- |
@@ -34,6 +34,19 @@ kubectl -n serving logs -f job/sync-qwen3-8b
 
 It ends by listing the copied files; Qwen3-8B totals about 16 GiB.
 
+## Once per vLLM version
+
+Copy the vLLM image into the ECR repository `infra/bootstrap` created, so GPU nodes pull it in the region instead of from Docker Hub. The job runs on a `cpu` node and copies only the amd64 image (about 10 GB):
+
+```bash
+kubectl apply -f serving/jobs/copy-image.yaml
+kubectl -n serving wait job/copy-vllm-image \
+  --for=condition=complete --timeout=30m
+kubectl -n serving logs job/copy-vllm-image | tail -2
+```
+
+Then rerun `scripts/bootstrap.sh` (with `REVISION` if you track a branch). It finds the copy and has Argo CD swap the deployment's image for it; Git keeps the Docker Hub name, because the ECR one holds the account ID. For a new vLLM version, change the tag in `vllm/deployment.yaml` and `jobs/copy-image.yaml` together.
+
 ## Session
 
 Tools on the laptop: `brew install uv`. Start vLLM:
@@ -44,6 +57,8 @@ kubectl -n serving get pods -w
 ```
 
 From zero this takes several minutes: Karpenter launches a g6 node, `fetch-weights` copies the model to NVMe, the node pulls the vLLM image, and vLLM loads the weights onto the GPU. The pod is `1/1 Running` when it's ready.
+
+While `vllm/scaledobject.yaml` exists, KEDA owns the replica count instead, between 1 and 2 on the requests vLLM is running. It starts one replica as soon as the cluster is bootstrapped and undoes any manual scaling within seconds, including scaling to 0 to stop GPU spending. `bench/cold_start.py` scales by hand, so it needs the ScaledObject removed first.
 
 Then, in a second terminal, forward the port:
 
@@ -71,25 +86,118 @@ uv run bench/cold_start.py --warm   # pod restart on a running GPU node
 
 The full run first scales to 0 and waits for Karpenter to remove the GPU node, which takes about 6 minutes.
 
-Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16 and 64 with ~400-token prompts and 256 output tokens each, takes about 6 minutes, and prints one `RESULT` line per level:
+Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16, 32 and 64 with ~400-token prompts and 256 output tokens each, takes about 7 minutes, and prints one `RESULT` line per level:
 
 ```bash
 kubectl -n serving create configmap load-test-script \
   --from-file=bench/load_test.py \
+  --from-file=bench/failure_probe.py \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n serving delete job load-test --ignore-not-found
 kubectl apply -f serving/jobs/load-test.yaml
+kubectl -n serving wait job/load-test \
+  --for=condition=complete --timeout=60m
+kubectl -n serving logs job/load-test > /tmp/load-test.log
+grep '^RESULT,' /tmp/load-test.log \
+  | cut -d, -f2- >> bench/results.csv
+```
+
+The block waits for the job to finish, then saves its log and appends its rows to `bench/results.csv` straight away. Don't wait longer: Karpenter can remove the job's `cpu` node a minute after the job ends (`consolidateAfter: 1m`), and the pod's logs go with it. To watch, follow the log from a second terminal, where interrupting it costs nothing:
+
+```bash
 kubectl -n serving logs -f job/load-test
 ```
 
-Append its rows to `bench/results.csv`:
+On a node that has just joined, `logs` can fail for a few seconds (`ContainerCreating`, or `tls: internal error` before the kubelet's serving certificate is ready); run it again. If the job fails, the wait runs to its timeout: check the second terminal and stop it with Ctrl-C.
+
+The job labels its rows `baseline-bf16`. To label a run differently, swap the value as you apply the job, in place of the `kubectl apply` line above:
 
 ```bash
-kubectl -n serving logs job/load-test \
-  | grep '^RESULT,' | cut -d, -f2- >> bench/results.csv
+sed 's/value: baseline-bf16/value: fp8/' \
+  serving/jobs/load-test.yaml | kubectl apply -f -
 ```
 
-Change `CONFIG` in `jobs/load-test.yaml` to label a run (for example `fp8`) before applying it.
+SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.75 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
+
+```bash
+kubectl -n serving delete job slo-test --ignore-not-found
+sed 's/value: baseline-bf16/value: fp8/' \
+  serving/jobs/slo-test.yaml | kubectl apply -f -
+kubectl -n serving wait job/slo-test \
+  --for=condition=complete --timeout=60m
+kubectl -n serving logs job/slo-test > /tmp/slo-test.log
+grep '^SLO,' /tmp/slo-test.log \
+  | cut -d, -f2- >> bench/slo.csv
+```
+
+Watch it with `kubectl -n serving logs -f job/slo-test` from a second terminal, as with the load test. Send vLLM nothing else while either test runs, including the quality check below: extra requests change the latencies being measured.
+
+Both jobs take a `WORKLOAD`: `random` (the default, every baseline run), `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching, or `mixed`, where every 10th prompt is ~6,000 tokens, for chunked prefill. `mixed` also prints a `MIXED` line per level, with TTFT for short and long prompts apart and the gaps between streamed tokens; append those to `bench/mixed.csv` with `grep '^MIXED,' … | cut -d, -f2-`. The CSVs have no workload column, so label those runs `<config>@<workload>`, swapping both values as you apply:
+
+```bash
+sed -e 's/value: baseline-bf16/value: awq-kv-fp8@shared-prefix/' \
+    -e 's/value: random/value: shared-prefix/' \
+  serving/jobs/load-test.yaml | kubectl apply -f -
+```
+
+Quality check (`bench/quality.py`), from the laptop through the port-forward. It sends the first 250 GSM8K test problems with thinking off and greedy decoding, and scores each final answer. Each run writes `bench/quality/<config>/<timestamp>.jsonl` and appends a row to `bench/quality.csv`; `--ref` compares with an earlier config problem by problem. Don't run it during a load test:
+
+```bash
+uv run bench/quality.py --config baseline-bf16
+uv run bench/quality.py --config fp8 --ref baseline-bf16
+```
+
+## Failure test
+
+What a client sees when a GPU node disappears, with one replica and then two. GPU nodes are on-demand only, so a spot interruption can't be triggered; terminating the instance stands in for it, without the 2-minute warning spot would give, so it's the worst case. `bench/failure_probe.py` sends one request per second for 15 minutes through the `vllm` Service from a `cpu` node, with no retries, and records each request's outcome.
+
+1. Set the replicas and wait until every vLLM pod is `1/1 Running` (two replicas use both GPUs the NodePool allows):
+
+   ```bash
+   kubectl -n serving scale deployment vllm --replicas=1
+   kubectl -n serving get pods -l app=vllm -w
+   ```
+
+2. Start the probe, with the ConfigMap holding both scripts (the load-test block above). The job records 1 replica:
+
+   ```bash
+   kubectl -n serving delete job failure-probe --ignore-not-found
+   kubectl apply -f serving/jobs/failure-probe.yaml
+   kubectl -n serving logs -f job/failure-probe
+   ```
+
+3. When the probe's log says so, at about 2 minutes, terminate the instance under a vLLM pod, from a second terminal:
+
+   ```bash
+   node="$(kubectl -n serving get pod -l app=vllm \
+     -o jsonpath='{.items[0].spec.nodeName}')"
+   id="$(kubectl get node "$node" \
+     -o jsonpath='{.spec.providerID}' | cut -d/ -f5)"
+   date -u +%FT%TZ
+   aws ec2 terminate-instances --instance-ids "$id"
+   ```
+
+   Watch the recovery with `kubectl -n serving get pods -l app=vllm -o wide -w` and `kubectl get nodeclaims -w`.
+
+4. When the probe ends, save its records at once (its `cpu` node can go a minute later):
+
+   ```bash
+   kubectl -n serving wait job/failure-probe \
+     --for=condition=complete --timeout=30m
+   kubectl -n serving logs job/failure-probe > /tmp/failure.log
+   mkdir -p bench/failure
+   grep '^PROBE,' /tmp/failure.log | cut -d, -f2- \
+     > "bench/failure/awq-kv-fp8-1-replica-$(date -u +%Y%m%dT%H%M%SZ).csv"
+   grep '^SUMMARY,' /tmp/failure.log \
+     | cut -d, -f2- >> bench/failure.csv
+   ```
+
+For two replicas, scale to 2 in step 1, name the file `…-2-replicas-…` in step 4, and in step 2 apply the job with the count swapped:
+
+```bash
+sed 's/value: "1"/value: "2"/' \
+  serving/jobs/failure-probe.yaml | kubectl apply -f -
+```
 
 Stop GPU spending without destroying the cluster:
 
@@ -104,3 +212,9 @@ Karpenter removes the node about 5 minutes later.
 - **Thinking mode:** Qwen3 reasons in `<think>` blocks by default. Clients turn it off per request with `chat_template_kwargs: {"enable_thinking": false}`, as both scripts do.
 - **Context:** `--max-model-len=8192`, which leaves room for KV cache next to about 16 GB of weights on the 24 GB L4.
 - **Another model:** run the sync job with a new `MODEL` and job name, then change the S3 path in `fetch-weights` and `--model` and `--served-model-name` in `vllm/deployment.yaml`.
+- **Applying a change:** Argo CD polls Git every few minutes, so a pushed change to `vllm/` can sit unapplied for a while. Ask it to re-read Git right away, then check that the vLLM pod restarted before benchmarking:
+
+  ```bash
+  kubectl -n argocd annotate application serving \
+    argocd.argoproj.io/refresh=normal --overwrite
+  ```

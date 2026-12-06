@@ -1,0 +1,33 @@
+# KEDA: scales vLLM on the requests it's running, read from Prometheus
+# (serving/vllm/scaledobject.yaml). On the system nodes, like Argo CD: the autoscaler
+# shouldn't run on nodes Karpenter can remove. Wave 2, before serving (wave 3), whose
+# ScaledObject needs KEDA's CRDs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  source:
+    repoURL: https://kedacore.github.io/charts
+    chart: keda
+    targetRevision: 2.21.1
+    helm:
+      valuesObject:
+        # The operator, metrics API server and admission webhooks.
+        nodeSelector:
+          pool: system
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: keda
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # KEDA's CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true
