@@ -48,8 +48,12 @@ spec:
               python -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], "/tmp/crane.tgz")' "$url"
               echo "$sum  /tmp/crane.tgz" | sha256sum -c -
               tar -xzf /tmp/crane.tgz -C /tmp crane
-              registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
-              aws ecr get-login-password | /tmp/crane auth login "$registry" -u AWS --password-stdin
+              # --region on every call: pip's AWS CLI (v1) reads AWS_DEFAULT_REGION, not AWS_REGION.
+              account="$(aws sts get-caller-identity --region "$AWS_REGION" --query Account --output text)"
+              registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+              # Into a variable first, so a failed login stops the job instead of logging in empty.
+              password="$(aws ecr get-login-password --region "$AWS_REGION")"
+              printf '%s' "$password" | /tmp/crane auth login "$registry" -u AWS --password-stdin
               # Only the amd64 image: GPU nodes are amd64, and other platforms would add size.
               /tmp/crane copy --platform linux/amd64 "docker.io/$REPOSITORY:$TAG" "$registry/$REPOSITORY:$TAG"
               echo "copied $REPOSITORY:$TAG, digest $(/tmp/crane digest "$registry/$REPOSITORY:$TAG")"
