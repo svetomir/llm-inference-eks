@@ -1,5 +1,5 @@
 output "ci_plan_role_arn" {
-  description = "Role GitHub Actions assumes for terraform plan. Store it as the repo variable AWS_PLAN_ROLE_ARN."
+  description = "Role GitHub Actions assumes for terraform plan. Store it as the repo secret AWS_PLAN_ROLE_ARN."
   value       = aws_iam_role.ci_plan.arn
 }
 
