@@ -1,0 +1,18 @@
+# Scrapes SGLang's /metrics, served with --enable-metrics and without the API key:
+# sglang:num_running_reqs, sglang:num_queue_reqs, sglang:token_usage (KV cache),
+# sglang:cache_hit_rate (prefix cache), and TTFT and inter-token latency histograms. The
+# vLLM dashboard and the SLO rules read vllm:* names, so they don't cover SGLang; query
+# these in Grafana's Explore.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: sglang
+  namespace: serving
+spec:
+  selector:
+    matchLabels:
+      app: sglang
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

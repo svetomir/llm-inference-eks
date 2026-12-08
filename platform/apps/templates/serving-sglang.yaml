@@ -1,0 +1,26 @@
+# SGLang, from serving/sglang/ in this repo: the second engine, for the comparison with
+# vLLM (serving/README.md). Unlike the serving app, Argo CD owns the replica count here:
+# it's in Git, 0 between sessions. Uses the API key Secret and the AWS CLI config from the
+# serving app, in the same namespace, so it syncs after it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: serving-sglang
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: default
+  source:
+    repoURL: "{{ .Values.repoURL }}"
+    targetRevision: "{{ .Values.revision }}"
+    path: serving/sglang
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: serving
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

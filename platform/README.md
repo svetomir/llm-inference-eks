@@ -12,7 +12,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `secrets/` | The ClusterSecretStore for Secrets Manager and the ExternalSecrets, starting with Argo CD's repository credential |
 | `apps/` | The app of apps: a small Helm chart with one Application per component |
 | `karpenter/` | EC2NodeClasses and NodePools |
-| `monitoring/` | The vLLM ServiceMonitor, the SLO rules and alerts (`vllm-slo.yaml`, unit-tested by `tests/check-rules.sh`; see `docs/slo.md`) and Grafana dashboards (`dashboards/*.json`), as a kustomization |
+| `monitoring/` | The vLLM and SGLang ServiceMonitors, the SLO rules and alerts (`vllm-slo.yaml`, unit-tested by `tests/check-rules.sh`; see `docs/slo.md`) and Grafana dashboards (`dashboards/*.json`), as a kustomization |
 | `tests/` | Manifests applied by hand for checks; nothing syncs this directory |
 
 | App | Source | Version | Sync wave |
@@ -27,6 +27,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `kube-prometheus-stack` | `https://prometheus-community.github.io/helm-charts` | 94.4.2 | 3 |
 | `dcgm-exporter` | `https://nvidia.github.io/dcgm-exporter/helm-charts` | 4.10.0 | 4 |
 | `opencost` | `https://opencost.github.io/opencost-helm-chart` | 2.5.33 | 4 |
+| `serving-sglang` | `serving/sglang/` in this repo (SGLang, for the engine comparison; 0 replicas between sessions) | the tracked revision | 4 |
 | `monitoring` | `platform/monitoring/` in this repo | the tracked revision | 4 |
 
 ESO 2.15 (chart `external-secrets` 2.15.0) and Argo CD 3.6 (chart `argo-cd` 10.20.4) run on the system nodes.
