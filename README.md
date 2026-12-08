@@ -145,7 +145,7 @@ The SLOs and their alerts are in [`docs/slo.md`](docs/slo.md). When something go
 
 ## How it's built
 
-Changes are written with an AI coding agent (Claude Code) under one rule: the agent proposes, CI plans and checks, a human applies. The agent never runs `terraform apply`, `destroy` or mutating `kubectl`, `helm`, `aws` or `argocd` commands; a hook (`.claude/hooks/guard_mutations.py`) blocks them as a seatbelt. Every pull request runs formatting, tflint, Checkov, gitleaks and YAML checks plus the alert rules' unit tests, and gets its Terraform plan as a comment. The agent's working rules are in [`AGENTS.md`](AGENTS.md).
+Changes are written with an AI coding agent (Claude Code) under one rule: the agent proposes, CI plans and checks, a human applies. The agent never runs `terraform apply`, `destroy` or mutating `kubectl`, `helm`, `aws` or `argocd` commands; a hook (`.claude/hooks/guard_mutations.py`) blocks them as a seatbelt. Every pull request runs formatting, tflint, Checkov, gitleaks and YAML checks plus the alert rules' unit tests, and gets its Terraform plan as a comment. A ruleset on `main` requires a pull request and those checks for every change, with no bypass: [#9](https://github.com/svetomir/llm-inference-eks/pull/9) adds a public S3 bucket, and Checkov blocks its merge. The agent's working rules are in [`AGENTS.md`](AGENTS.md).
 
 ## Layout
 
