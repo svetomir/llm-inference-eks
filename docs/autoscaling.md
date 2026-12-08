@@ -30,6 +30,19 @@ KEDA 2.21.1 scales vLLM between 1 and 2 replicas (the GPU NodePool's limit) on t
 - **Absorbing bursts takes capacity that's already running:** a spare replica (`minReplicaCount: 2`, another $0.80 an hour), or a lower target that adds one earlier, still minutes late.
 - **A replica that does join gets traffic only from new connections.** Clients that keep theirs open stay on the old replicas (`docs/failure-test.md`).
 
+## A second scale-out (2026-12-08)
+
+**This time AWS had a g6 to sell, and two replicas carried about twice one replica's limit.** During the SLO alert test (`docs/slo.md`), the 3.69 requests/s sample ran about 70 requests on one replica, past the target of 40. KEDA added a second replica at about 12:00 UTC, and it was serving by 12:10, when the next test started.
+
+| Two replicas | Delivered | Time per output token p50 | Within the SLO |
+| --- | --- | --- | --- |
+| "4.0" sample, three runs | 4.23 requests/s | 32.0 to 35.7 ms | all three |
+| "8.0" sample, three runs | 7.86 requests/s | 91.7 to 112.3 ms | two of three |
+
+- **Two replicas, about twice the capacity:** 7.86 requests/s is 3.9 per replica, around one replica's limit; one replica missed at 3.69 the same morning. Each test opens its connections when it starts, so tests that began after the second replica was ready spread across both.
+- **The rows price one node.** `bench/load_test.py` takes one g6.xlarge's price, so those rows' `usd_per_1m_output_tokens` is half the true cost: about $0.41 at 4.23 requests/s and $0.22 at 7.86.
+- **The scale-down landed during a recovery.** At 12:33:22, about 5 minutes after the load ended, KEDA went back to one replica. Both pods had just been deleted for the availability test, and Kubernetes removes a pod that isn't ready first, so it stopped the one still loading. Service came back on one replica.
+
 ## Scale to zero (analysed, not run)
 
 **Not done here: the first request after an idle spell would wait 6 to 14 minutes, against an SLO of 2 seconds to the first token.** KEDA keeps one replica, so a GPU runs from bootstrap to teardown. With the measured numbers, zero saves money only on long idle spells, and then only for clients that can wait minutes.

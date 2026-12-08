@@ -41,7 +41,8 @@ spec:
             # Metrics live in an emptyDir, so moving the pod loses them. On 2026-12-08
             # Karpenter consolidated the spot node under Prometheus mid-test, to save $0.01
             # an hour. This keeps Karpenter from moving it voluntarily; a spot interruption
-            # still can.
+            # still can. Node deletion waits at most the cpu NodePool's
+            # terminationGracePeriod for it.
             podMetadata:
               annotations:
                 karpenter.sh/do-not-disrupt: "true"

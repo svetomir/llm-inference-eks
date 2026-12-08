@@ -30,7 +30,8 @@ Also measured on the best configuration:
 | Spot pricing (priced from 30 days of history, not run) | $0.16 to $0.23 per 1M output tokens, depending on the zone, in an instance type AWS reclaims often | [`optimizations.md`](docs/optimizations.md#spot-vs-on-demand-awq-kv-fp8-priced-not-run) |
 | Losing the GPU node | One replica: 6 min 21 s without service, 386 of 900 requests failed. Two replicas: only the 3 requests in flight failed | [`failure-test.md`](docs/failure-test.md) |
 | Cold start, from no GPU node to the first token | 6 min 28 s; pulling the 10 GB vLLM image is about half of it | [`cold-start.md`](docs/cold-start.md) |
-| KEDA scale-out under a burst | KEDA added a replica within a minute, but AWS had no g6 capacity for 7.5 minutes; the replica was ready after the burst ended | [`autoscaling.md`](docs/autoscaling.md) |
+| KEDA scale-out under a burst | KEDA added a replica within a minute, but AWS had no g6 capacity for 7.5 minutes; the replica was ready after the burst ended. On a second try AWS had capacity, and two replicas carried 7.86 requests/s | [`autoscaling.md`](docs/autoscaling.md) |
+| SLO alerts on a live cluster | The latency alert fired at 3.69 requests/s; deleting both replicas left none ready for 2 min 14 s, which spent the hour's error budget and fired the availability alerts | [`slo.md`](docs/slo.md#on-a-live-cluster) |
 | Scale to zero (analysed, not run) | Saves money only on idle spells longer than about 12 minutes, and the first request then waits 6 to 14 minutes | [`autoscaling.md`](docs/autoscaling.md#scale-to-zero-analysed-not-run) |
 
 ## Architecture
@@ -86,7 +87,9 @@ flowchart LR
 - **Serving.** KEDA keeps one or two vLLM replicas, scaling on the requests they run; Karpenter launches a g6 node for each. At start, an init container copies the weights from S3 to the node's NVMe, through the VPC's S3 endpoint rather than the NAT gateway. The EKS API has no public endpoint: kubectl reaches it over Tailscale.
 - **Cost.** OpenCost supplies the GPU node's price per hour and vLLM the tokens it generates, so the **vLLM serving** Grafana dashboard prices every token as it's served: node price per hour / output tokens per hour × 1,000,000.
 
-![The vLLM serving Grafana dashboard during the baseline run](docs/images/dashboard-baseline.jpg)
+![The vLLM serving Grafana dashboard after the SLO alert test: availability 92%, the error budget spent, and three alerts fired](docs/images/slo-error-budget.jpg)
+
+The dashboard after the SLO alert test: the latency alert fired under load, then deleting both vLLM pods spent the hour's error budget ([`docs/slo.md`](docs/slo.md)).
 
 ## What it costs to run
 

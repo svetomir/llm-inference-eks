@@ -82,7 +82,9 @@ The caveat: the FP8 cache also switched vLLM's attention backend to FlashInfer, 
 
 **The replacement replica got no traffic.** After that run, the new replica sat idle while the survivor served everything. A Kubernetes Service balances connections, not requests, and the OpenAI client keeps its connections open, so it never opened one to the new pod. Requests on fresh connections did reach it: 17 of 20. Balancing per request needs clients that recycle connections, or a layer-7 router in front of vLLM.
 
-**Autoscaling lost to AWS capacity.** Under a 13-minute burst, KEDA asked for a second replica within a minute. AWS then had no on-demand g6 capacity for 7.5 minutes, and the replica was ready 14 minutes in, after the burst had ended. It served none of the 2,432 requests and cost $0.20. Scaling on load can't absorb a burst shorter than the time to start a replica, and that time includes AWS having a GPU to sell.
+**Autoscaling lost to AWS capacity.** Under a 13-minute burst, KEDA asked for a second replica within a minute. AWS then had no on-demand g6 capacity for 7.5 minutes, and the replica was ready 14 minutes in, after the burst had ended. It served none of the 2,432 requests and cost $0.20. Scaling on load can't absorb a burst shorter than the time to start a replica, and that time includes AWS having a GPU to sell. Two days later AWS had one: the second replica was serving within 10 minutes, and two replicas carried 7.86 requests/s, about twice one replica's limit.
+
+**Karpenter moved my monitoring to save a cent.** Mid-test, Karpenter consolidated the spot node under Prometheus to save $0.01 an hour. Prometheus kept its metrics on that node's local storage, so they were lost. Marking Prometheus `do-not-disrupt` stopped that, but also stopped Karpenter from draining the node at teardown, until I bounded the wait with a termination grace period. Each fix to an autoscaler's behaviour needs its exit path checked too.
 
 **Scale to zero didn't make sense.** A cold start takes 6.5 minutes when AWS has capacity: about 50 s for the node, half a minute for the weights, 3 minutes for the image, and nearly 2 minutes to load the model. Zero is cheaper only for idle spells over about 12 minutes, and the first request after one waits minutes against a 2-second SLO. I analysed it and kept one replica.
 
@@ -90,10 +92,12 @@ The caveat: the FP8 cache also switched vLLM's attention backend to FlashInfer, 
 
 Terraform builds the AWS side, Argo CD syncs everything inside the cluster from Git, and the EKS API has no public endpoint; kubectl goes over Tailscale. I worked with an AI coding agent under one rule: the agent proposes changes, CI plans and checks them (Checkov, tflint, gitleaks, a Terraform plan on every pull request), and I apply. A hook blocks the agent from running applies or mutating commands.
 
+The SLOs are code too: 99% availability over an hour and the two latency limits are Prometheus rules, unit-tested in CI with synthetic series. A live session confirmed them: the latency alert fired at 3.69 requests/s, and deleting both replicas spent the hour's error budget in 2 min 14 s ([SLOs and alerts](slo.md)).
+
 The cluster is destroyed after every session, so each one starts from Git. A session with one GPU costs about $1.15 an hour.
 
 ## What this doesn't show
 
-One GPU type, one 8B model, and synthetic prompts of fixed length. The comparisons ran on one node within a session: the same configuration on another day's node decoded faster near capacity (56 against 92 ms per token at 3.45 requests/s), so allow a margin across nodes. And this is a test bench, not production traffic.
+One GPU type, one 8B model, and synthetic prompts of fixed length. The comparisons ran on one node within a session: the same configuration on another day's node decoded faster near capacity (56 against 92 ms per token at 3.45 requests/s), so allow a margin across nodes. Even on one node, three runs of the same sample at 3.69 requests/s spread from 100 to 119 ms. And this is a test bench, not production traffic.
 
-The details, per experiment: [baseline](baseline.md), [optimizations](optimizations.md), [failure test](failure-test.md), [cold start](cold-start.md), [autoscaling](autoscaling.md), and the [runbook](runbook.md).
+The details, per experiment: [baseline](baseline.md), [optimizations](optimizations.md), [failure test](failure-test.md), [cold start](cold-start.md), [autoscaling](autoscaling.md), [SLOs and alerts](slo.md), and the [runbook](runbook.md).

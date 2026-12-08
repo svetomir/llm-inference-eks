@@ -45,6 +45,25 @@ kubectl -n monitoring port-forward svc/kps-prometheus 9090
 
 Then http://localhost:9090/alerts. Notifications would need Alertmanager and a receiver, with its webhook URL in Secrets Manager, synced by External Secrets.
 
+## On a live cluster
+
+**All 10 rules loaded, and three alerts fired as designed.** Measured 2026-12-08 on the best configuration (`awq-kv-fp8`): the SLO test pushed past capacity, then both vLLM pods were deleted. The test's rows are in `bench/slo.csv` as `awq-kv-fp8-alerts`.
+
+![The vLLM serving dashboard after the test: the latency alert at about 13:29, then both pods deleted](images/slo-error-budget.jpg)
+
+| UTC | What ran | Result |
+| --- | --- | --- |
+| 11:59 to 12:06 | The 3.69 requests/s sample three times, on one replica | Time per output token p50 118.6, 100.2 and 101.1 ms: `VLLMTimePerOutputTokenHigh` fired |
+| 12:21 to 12:29 | 7.86 requests/s three times, on two replicas | 95.6, 91.7, then 112.3 ms: the alert fired again at about 12:29:30 |
+| 12:31:33 | Both vLLM pods deleted | No replica ready until 12:33:47, 2 min 14 s: `VLLMUnavailable` fired. Availability fell to 92.16% and the error budget to −684%, counted from Prometheus's restart at 12:09: `VLLMErrorBudgetExhausted` fired |
+
+The screenshot's clock is UTC+1.
+
+- **The same sample, on the same node, varied by 18%.** The three runs at 3.69 requests/s replayed identical arrivals within 7 minutes and measured 100.2 to 118.6 ms per output token. Near its limit, latency swings on small differences in batching, so one run there decides little.
+- **vLLM v0.34 exposes what the rules read:** `http_requests_total`, with status grouped as `2xx` and `5xx`, and `vllm:request_time_per_output_token_seconds`.
+- **Karpenter moved Prometheus mid-test.** At 11:58:39 it consolidated the underutilized spot node under Prometheus, to save $0.01 an hour. Prometheus keeps its metrics in an `emptyDir`, so they went with the node, including the first latency alert's history. Prometheus now carries `karpenter.sh/do-not-disrupt`. That annotation also blocks draining its node when the node is deleted, which held up the session's teardown until the pod was deleted by hand. The `cpu` NodePool's `terminationGracePeriod` now bounds that wait to 5 minutes.
+- **KEDA scaled out during the test** ([`autoscaling.md`](autoscaling.md)), so the samples at 4.0 and 8.0 requests/s ran on two replicas. `bench/load_test.py` prices one node, so those rows' `usd_per_1m_output_tokens` is half the true cost.
+
 ## Checking the rules
 
 The rules have unit tests (`platform/monitoring/tests/vllm-slo.test.yaml`): synthetic series for each alert, plus the availability and error-budget arithmetic. They need no cluster. CI runs them on every pull request (`.github/workflows/checks.yml`, job "alert rules"); to run them on a laptop instead:

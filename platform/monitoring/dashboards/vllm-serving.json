@@ -21,7 +21,7 @@
           "expr": "sum(node_total_hourly_cost and on(node) max by (node) (kube_pod_info{namespace=\"serving\", pod=~\"vllm-.*\"})) / ((sum(rate(vllm:generation_tokens_total[2m])) * 3600) > 0) * 1e6"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 2 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "currencyUSD", "decimals": 2 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area", "textMode": "auto" }
     },
     {
@@ -32,7 +32,7 @@
       "targets": [
         { "refId": "A", "expr": "sum(rate(vllm:generation_tokens_total[1m]))" }
       ],
-      "fieldConfig": { "defaults": { "unit": "none", "decimals": 1 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "none", "decimals": 1 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area", "textMode": "auto" }
     },
     {
@@ -44,7 +44,7 @@
       "targets": [
         { "refId": "A", "expr": "sum(node_total_hourly_cost and on(node) max by (node) (kube_pod_info{namespace=\"serving\", pod=~\"vllm-.*\"}))" }
       ],
-      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 3 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "currencyUSD", "decimals": 3 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "auto" }
     },
     {
@@ -56,7 +56,7 @@
         { "refId": "A", "expr": "sum(vllm:num_requests_running)", "legendFormat": "running" },
         { "refId": "B", "expr": "sum(vllm:num_requests_waiting)", "legendFormat": "waiting" }
       ],
-      "fieldConfig": { "defaults": { "unit": "none", "decimals": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "none", "decimals": 0 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name" }
     },
     {
@@ -98,11 +98,11 @@
     {
       "type": "state-timeline",
       "title": "Alerts",
-      "description": "The vLLM alerts in platform/monitoring/vllm-slo.yaml, red while firing. Alertmanager is off, so they notify no one. The query lists each alert by name, so a new alert needs adding here too.",
+      "description": "The vLLM alerts in platform/monitoring/vllm-slo.yaml, red while firing, blank where Prometheus has no data. Alertmanager is off, so they notify no one. The query lists each alert by name, so a new alert needs adding here too.",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "max by (alertname) (ALERTS{alertstate=\"firing\", alertname=~\"VLLM.*\"}) or label_replace(vector(0), \"alertname\", \"VLLMUnavailable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMErrorBudgetExhausted\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTTFTHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTimePerOutputTokenHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMKVCacheFull\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodUnschedulable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodNotReady\", \"\", \"\")", "legendFormat": "{{alertname}}" }
+        { "refId": "A", "expr": "(max by (alertname) (ALERTS{alertstate=\"firing\", alertname=~\"VLLM.*\"}) or label_replace(vector(0), \"alertname\", \"VLLMUnavailable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMErrorBudgetExhausted\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTTFTHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTimePerOutputTokenHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMKVCacheFull\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodUnschedulable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodNotReady\", \"\", \"\")) and on() kube_deployment_spec_replicas{namespace=\"serving\", deployment=\"vllm\"}", "legendFormat": "{{alertname}}" }
       ],
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }, "mappings": [{ "type": "value", "options": { "0": { "text": "ok" }, "1": { "text": "firing" } } }], "custom": { "fillOpacity": 70, "lineWidth": 0 } }, "overrides": [] },
       "options": { "showValue": "never", "mergeValues": true, "rowHeight": 0.8, "alignValue": "left", "legend": { "showLegend": false }, "tooltip": { "mode": "single" } }

@@ -119,7 +119,7 @@ kubectl -n monitoring get secret grafana \
 kubectl -n monitoring port-forward svc/grafana 3000:80
 ```
 
-Prometheus, Grafana, OpenCost and kube-state-metrics run on the `cpu` NodePool, so a session with monitoring adds a small Graviton node. Metrics are kept for the session only.
+Prometheus, Grafana, OpenCost and kube-state-metrics run on the `cpu` NodePool, so a session with monitoring adds a small Graviton node. Metrics are kept for the session only, in an `emptyDir`. Prometheus carries `karpenter.sh/do-not-disrupt`, so consolidation can't move it and lose them, as it did once mid-test (`docs/slo.md`); a spot interruption still can. Node deletion waits at most the NodePool's 5-minute `terminationGracePeriod` for it.
 
 Argo CD's UI, at https://localhost:8080 (user `admin`):
 
