@@ -1,5 +1,5 @@
-# This repo's monitoring config: the vLLM ServiceMonitor and Grafana dashboards, from
-# platform/monitoring/ (a kustomization). Syncs after kube-prometheus-stack, whose CRDs
+# This repo's monitoring config: the vLLM ServiceMonitor, SLO rules and alerts, and
+# Grafana dashboards, from platform/monitoring/ (a kustomization). Syncs after kube-prometheus-stack, whose CRDs
 # it uses.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

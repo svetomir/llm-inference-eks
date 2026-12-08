@@ -41,6 +41,8 @@ spec:
             # Pick up every ServiceMonitor and PodMonitor, not only this release's.
             serviceMonitorSelectorNilUsesHelmValues: false
             podMonitorSelectorNilUsesHelmValues: false
+            # Likewise every PrometheusRule (platform/monitoring/vllm-slo.yaml).
+            ruleSelectorNilUsesHelmValues: false
             resources:
               requests:
                 cpu: 500m

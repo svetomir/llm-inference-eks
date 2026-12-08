@@ -2,16 +2,16 @@
 
 What to do when vLLM misbehaves, for the four failures this project has met or measured. Each section gives what normal looks like, how to confirm the cause, and the fix. The numbers are for the best configuration (`awq-kv-fp8`: Qwen3-8B-AWQ with an FP8 KV cache) on g6 nodes in us-east-1, from the write-ups in `docs/`.
 
-Configuration lives in Git: Argo CD reverts changes made by hand, so every fix that changes a setting goes through a pull request. Commands assume kubectl reaches the cluster over Tailscale (`infra/cluster/README.md`).
+Configuration lives in Git: Argo CD reverts changes made by hand, so every fix that changes a setting goes through a pull request. Commands assume kubectl reaches the cluster over Tailscale (`infra/cluster/README.md`). The alerts in [`slo.md`](slo.md) link to these sections.
 
-| What you see | Likely cause | Section |
-| --- | --- | --- |
-| The vLLM pod is `Pending` for more than 2 minutes | No GPU node: AWS capacity, quota or the NodePool's limit | [GPU pod stuck pending](#gpu-pod-stuck-pending) |
-| TTFT in seconds while time per output token is normal, and requests waiting | KV cache full | [KV cache full or out of memory](#kv-cache-full-or-out-of-memory) |
-| Time per output token above 100 ms, nothing waiting | At capacity: each decode step is too slow | [KV cache full or out of memory](#kv-cache-full-or-out-of-memory) |
-| The vLLM container restarts while starting (`CrashLoopBackOff`, `OOMKilled`) | Out of GPU or host memory | [KV cache full or out of memory](#kv-cache-full-or-out-of-memory) |
-| A new replica takes more than 8 minutes from launch to `1/1 Running` | Slow cold start | [Slow cold start](#slow-cold-start) |
-| Connections refused or streams cut off, and a GPU node gone | Lost GPU node | [Losing a GPU node](#losing-a-gpu-node) |
+| What you see | Alert | Likely cause | Section |
+| --- | --- | --- | --- |
+| The vLLM pod is `Pending` for more than 2 minutes | `VLLMPodUnschedulable` (after 5 minutes) | No GPU node: AWS capacity, quota or the NodePool's limit | [GPU pod stuck pending](#gpu-pod-stuck-pending) |
+| TTFT in seconds while time per output token is normal, and requests waiting | `VLLMKVCacheFull`, `VLLMTTFTHigh` | KV cache full | [Requests waiting for cache](#requests-waiting-for-cache) |
+| Time per output token above 100 ms, nothing waiting | `VLLMTimePerOutputTokenHigh` | At capacity: each decode step is too slow | [At capacity, with room in the cache](#at-capacity-with-room-in-the-cache) |
+| The vLLM container restarts while starting (`CrashLoopBackOff`, `OOMKilled`) | `VLLMPodNotReady` (after 10 minutes) | Out of GPU or host memory | [Out of memory at startup](#out-of-memory-at-startup) |
+| A new replica takes more than 8 minutes from launch to `1/1 Running` | `VLLMPodNotReady` (after 10 minutes) | Slow cold start | [Slow cold start](#slow-cold-start) |
+| Connections refused or streams cut off, and a GPU node gone | `VLLMUnavailable`, `VLLMErrorBudgetExhausted` | Lost GPU node | [Losing a GPU node](#losing-a-gpu-node) |
 
 First look, whatever the symptom:
 

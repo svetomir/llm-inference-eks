@@ -12,7 +12,7 @@ Everything inside the cluster, synced from Git by Argo CD. `scripts/bootstrap.sh
 | `secrets/` | The ClusterSecretStore for Secrets Manager and the ExternalSecrets, starting with Argo CD's repository credential |
 | `apps/` | The app of apps: a small Helm chart with one Application per component |
 | `karpenter/` | EC2NodeClasses and NodePools |
-| `monitoring/` | The vLLM ServiceMonitor and Grafana dashboards (`dashboards/*.json`), as a kustomization |
+| `monitoring/` | The vLLM ServiceMonitor, the SLO rules and alerts (`vllm-slo.yaml`, unit-tested by `tests/check-rules.sh`; see `docs/slo.md`) and Grafana dashboards (`dashboards/*.json`), as a kustomization |
 | `tests/` | Manifests applied by hand for checks; nothing syncs this directory |
 
 | App | Source | Version | Sync wave |

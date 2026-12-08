@@ -108,7 +108,7 @@ A second replica adds $0.805 an hour. The $ per 1M output tokens figures count t
 
 You need an AWS account with on-demand quota for G instances (8 vCPU for two g6.xlarge, 16 for two g6.2xlarge), an S3 bucket for Terraform state, a Tailscale account, and a GitHub App that can read your copy of this repo. Tools: Terraform, the AWS CLI, kubectl, Helm, jq, uv, prek and Tailscale.
 
-The repository is named in `platform/apps/values.yaml`, `platform/secrets/argocd-repo.yaml`, `scripts/bootstrap.sh` and `infra/bootstrap/variables.tf`; change it there to run from a fork.
+The repository is named in `platform/apps/values.yaml`, `platform/secrets/argocd-repo.yaml`, `scripts/bootstrap.sh`, `infra/bootstrap/variables.tf` and the alerts' runbook links in `platform/monitoring/vllm-slo.yaml`; change it there to run from a fork.
 
 **Once per account:**
 
@@ -138,11 +138,11 @@ scripts/teardown.sh
 terraform -chdir=infra/cluster destroy
 ```
 
-When something goes wrong (a GPU pod stuck pending, the KV cache full, a slow cold start, a lost GPU node), see [`docs/runbook.md`](docs/runbook.md).
+The SLOs and their alerts are in [`docs/slo.md`](docs/slo.md). When something goes wrong (a GPU pod stuck pending, the KV cache full, a slow cold start, a lost GPU node), see [`docs/runbook.md`](docs/runbook.md).
 
 ## How it's built
 
-Changes are written with an AI coding agent (Claude Code) under one rule: the agent proposes, CI plans and checks, a human applies. The agent never runs `terraform apply`, `destroy` or mutating `kubectl`, `helm`, `aws` or `argocd` commands; a hook (`.claude/hooks/guard_mutations.py`) blocks them as a seatbelt. Every pull request runs formatting, tflint, Checkov, gitleaks and YAML checks, and gets its Terraform plan as a comment. The agent's working rules are in [`AGENTS.md`](AGENTS.md).
+Changes are written with an AI coding agent (Claude Code) under one rule: the agent proposes, CI plans and checks, a human applies. The agent never runs `terraform apply`, `destroy` or mutating `kubectl`, `helm`, `aws` or `argocd` commands; a hook (`.claude/hooks/guard_mutations.py`) blocks them as a seatbelt. Every pull request runs formatting, tflint, Checkov, gitleaks and YAML checks plus the alert rules' unit tests, and gets its Terraform plan as a comment. The agent's working rules are in [`AGENTS.md`](AGENTS.md).
 
 ## Layout
 
@@ -150,7 +150,7 @@ Changes are written with an AI coding agent (Claude Code) under one rule: the ag
 | --- | --- |
 | `infra/bootstrap/` | Terraform applied once: GitHub OIDC, the plan-only CI role, budgets, the model bucket, the ECR repository, empty secrets |
 | `infra/cluster/` | Terraform per session: VPC, private EKS, the Tailscale router, IAM for Karpenter, External Secrets and serving |
-| `platform/` | Everything in the cluster, synced by Argo CD: NodePools, KEDA, monitoring, dashboards, OpenCost |
+| `platform/` | Everything in the cluster, synced by Argo CD: NodePools, KEDA, monitoring, SLO alerts, dashboards, OpenCost |
 | `serving/` | vLLM (`vllm/`, synced by Argo CD) and one-off jobs applied by hand (`jobs/`): model sync, image copy, benchmarks |
 | `bench/` | Benchmark scripts and every result, as CSV |
 | `docs/` | Write-ups and the runbook |
@@ -164,6 +164,7 @@ Changes are written with an AI coding agent (Claude Code) under one rule: the ag
 - [`docs/failure-test.md`](docs/failure-test.md): losing a GPU node with one replica and with two
 - [`docs/cold-start.md`](docs/cold-start.md): from no GPU node to the first token, stage by stage
 - [`docs/autoscaling.md`](docs/autoscaling.md): KEDA under a burst, and scale to zero
+- [`docs/slo.md`](docs/slo.md): the SLOs, the error budget and the alerts
 - [`docs/runbook.md`](docs/runbook.md): what to do when it breaks
 
 ## Not covered

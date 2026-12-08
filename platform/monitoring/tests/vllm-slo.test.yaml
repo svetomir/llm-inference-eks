@@ -1,0 +1,244 @@
+# Unit tests for ../vllm-slo.yaml, run by check-rules.sh (promtool test rules). Every
+# series steps every 30 s, like the rule groups. In values, "1x4" is 1 five times and
+# "0+10x3" is 0, 10, 20, 30. promtool compares annotations exactly, so each expected
+# alert repeats its summary and runbook link.
+rule_files:
+  - vllm-slo.rules.yaml
+evaluation_interval: 30s
+
+tests:
+  # Not ready until 2m30s, then ready, down from 13m to 14m30s, ready again from 15m.
+  - name: availability and error budget
+    interval: 30s
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="serving", deployment="vllm"}'
+        values: '0x4 1x20 0x3 1x40'
+    promql_expr_test:
+      # Never ready yet: no SLI samples, so the first cold start costs no budget.
+      - expr: slo:vllm_available
+        eval_time: 1m
+        exp_samples: []
+      - expr: slo:vllm_available
+        eval_time: 5m
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 1
+      - expr: slo:vllm_error_budget_remaining:1h
+        eval_time: 10m
+        exp_samples:
+          - labels: 'slo:vllm_error_budget_remaining:1h'
+            value: 1
+      - expr: slo:vllm_available
+        eval_time: 14m30s
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 0
+      # 4 bad steps of 28 since first ready: about 86%, under the 99% target.
+      - expr: slo:vllm_error_budget_remaining:1h < bool 0
+        eval_time: 16m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+    alert_rule_test:
+      - alertname: VLLMUnavailable
+        eval_time: 2m
+        exp_alerts: []
+      # Pending for the first minute of the outage, firing after.
+      - alertname: VLLMUnavailable
+        eval_time: 13m30s
+        exp_alerts: []
+      - alertname: VLLMUnavailable
+        eval_time: 14m30s
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No vLLM replica is ready, or over 1% of API requests fail.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#losing-a-gpu-node
+      - alertname: VLLMUnavailable
+        eval_time: 16m
+        exp_alerts: []
+      - alertname: VLLMErrorBudgetExhausted
+        eval_time: 10m
+        exp_alerts: []
+      - alertname: VLLMErrorBudgetExhausted
+        eval_time: 16m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The past hour's availability is below 99%.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#losing-a-gpu-node
+
+  # A replica is ready throughout. 2 requests/s succeed until 15m, then traffic stops;
+  # 0.2 requests/s fail from 5m30s to 10m (9% of requests).
+  - name: failed requests count against availability
+    interval: 30s
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="serving", deployment="vllm"}'
+        values: '1x41'
+      - series: 'http_requests_total{namespace="serving", service="vllm", handler="/v1/completions", method="POST", status="2xx"}'
+        values: '0+60x30 1800x10'
+      - series: 'http_requests_total{namespace="serving", service="vllm", handler="/v1/completions", method="POST", status="5xx"}'
+        values: '0x10 6+6x9 60x20'
+    promql_expr_test:
+      - expr: slo:vllm_available
+        eval_time: 4m
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 1
+      - expr: slo:vllm_available
+        eval_time: 8m
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 0
+      - expr: slo:vllm_available
+        eval_time: 13m
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 1
+      # No traffic at all counts as available.
+      - expr: slo:vllm_available
+        eval_time: 20m
+        exp_samples:
+          - labels: 'slo:vllm_available'
+            value: 1
+    alert_rule_test:
+      - alertname: VLLMUnavailable
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No vLLM replica is ready, or over 1% of API requests fail.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#losing-a-gpu-node
+      - alertname: VLLMUnavailable
+        eval_time: 13m
+        exp_alerts: []
+
+  # 10 requests every 30 s. Until 5m all are fast; from 5m30s, TTFT p95 is about 4.7 s
+  # (2.5 to 5 s bucket) and time per output token p50 about 108 ms (100 to 150 ms bucket).
+  - name: latency above the SLO
+    interval: 30s
+    input_series:
+      - series: 'vllm:time_to_first_token_seconds_bucket{namespace="serving", le="0.5"}'
+        values: '0+10x10 105+5x19'
+      - series: 'vllm:time_to_first_token_seconds_bucket{namespace="serving", le="1.0"}'
+        values: '0+10x10 105+5x19'
+      - series: 'vllm:time_to_first_token_seconds_bucket{namespace="serving", le="2.5"}'
+        values: '0+10x10 106+6x19'
+      - series: 'vllm:time_to_first_token_seconds_bucket{namespace="serving", le="5.0"}'
+        values: '0+10x10 110+10x19'
+      - series: 'vllm:time_to_first_token_seconds_bucket{namespace="serving", le="+Inf"}'
+        values: '0+10x10 110+10x19'
+      - series: 'vllm:request_time_per_output_token_seconds_bucket{namespace="serving", le="0.05"}'
+        values: '0+10x10 102+2x19'
+      - series: 'vllm:request_time_per_output_token_seconds_bucket{namespace="serving", le="0.1"}'
+        values: '0+10x10 104+4x19'
+      - series: 'vllm:request_time_per_output_token_seconds_bucket{namespace="serving", le="0.15"}'
+        values: '0+10x10 110+10x19'
+      - series: 'vllm:request_time_per_output_token_seconds_bucket{namespace="serving", le="+Inf"}'
+        values: '0+10x10 110+10x19'
+    alert_rule_test:
+      - alertname: VLLMTTFTHigh
+        eval_time: 4m
+        exp_alerts: []
+      - alertname: VLLMTTFTHigh
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Time to first token p95 is above the 2 s SLO.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#kv-cache-full-or-out-of-memory
+      - alertname: VLLMTimePerOutputTokenHigh
+        eval_time: 4m
+        exp_alerts: []
+      - alertname: VLLMTimePerOutputTokenHigh
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Time per output token p50 is above the 100 ms SLO.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#at-capacity-with-room-in-the-cache
+
+  # The cache fills and requests wait from 5m30s.
+  - name: KV cache full with requests waiting
+    interval: 30s
+    input_series:
+      - series: 'vllm:kv_cache_usage_perc{namespace="serving", pod="vllm-a"}'
+        values: '0.5x10 0.99x20'
+      - series: 'vllm:num_requests_waiting{namespace="serving", pod="vllm-a"}'
+        values: '0x10 5x20'
+    alert_rule_test:
+      - alertname: VLLMKVCacheFull
+        eval_time: 4m
+        exp_alerts: []
+      - alertname: VLLMKVCacheFull
+        eval_time: 10m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The KV cache is full and requests are waiting for it.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#requests-waiting-for-cache
+
+  # A full cache with nothing waiting is the cache doing its job.
+  - name: KV cache full with nothing waiting
+    interval: 30s
+    input_series:
+      - series: 'vllm:kv_cache_usage_perc{namespace="serving", pod="vllm-a"}'
+        values: '0.99x20'
+      - series: 'vllm:num_requests_waiting{namespace="serving", pod="vllm-a"}'
+        values: '0x20'
+    alert_rule_test:
+      - alertname: VLLMKVCacheFull
+        eval_time: 10m
+        exp_alerts: []
+
+  # No GPU node for 10 minutes, as when AWS lacks g6 capacity.
+  - name: pod waiting for a GPU node
+    interval: 30s
+    input_series:
+      - series: 'kube_pod_status_unschedulable{namespace="serving", pod="vllm-6c9d8f7b5-x2k4p"}'
+        values: '1x20'
+    alert_rule_test:
+      - alertname: VLLMPodUnschedulable
+        eval_time: 4m
+        exp_alerts: []
+      - alertname: VLLMPodUnschedulable
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pod: vllm-6c9d8f7b5-x2k4p
+            exp_annotations:
+              summary: A vLLM pod has waited over 5 minutes for a GPU node.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#gpu-pod-stuck-pending
+
+  # Two pods created at time 0: vllm-a never becomes ready, vllm-b does at 6m30s.
+  - name: pod not ready after 10 minutes
+    interval: 30s
+    input_series:
+      - series: 'kube_pod_created{namespace="serving", pod="vllm-a"}'
+        values: '0x40'
+      - series: 'kube_pod_status_ready{namespace="serving", pod="vllm-a", condition="true"}'
+        values: '0x40'
+      - series: 'kube_pod_created{namespace="serving", pod="vllm-b"}'
+        values: '0x40'
+      - series: 'kube_pod_status_ready{namespace="serving", pod="vllm-b", condition="true"}'
+        values: '0x12 1x27'
+    alert_rule_test:
+      - alertname: VLLMPodNotReady
+        eval_time: 9m
+        exp_alerts: []
+      - alertname: VLLMPodNotReady
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pod: vllm-a
+            exp_annotations:
+              summary: A vLLM pod is over 10 minutes old and not ready.
+              runbook_url: https://github.com/svetomir/llm-inference-eks/blob/main/docs/runbook.md#slow-cold-start
