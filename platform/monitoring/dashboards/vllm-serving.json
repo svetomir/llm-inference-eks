@@ -21,7 +21,7 @@
           "expr": "sum(node_total_hourly_cost and on(node) max by (node) (kube_pod_info{namespace=\"serving\", pod=~\"vllm-.*\"})) / ((sum(rate(vllm:generation_tokens_total[2m])) * 3600) > 0) * 1e6"
         }
       ],
-      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 2 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "currencyUSD", "decimals": 2 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area", "textMode": "auto" }
     },
     {
@@ -32,7 +32,7 @@
       "targets": [
         { "refId": "A", "expr": "sum(rate(vllm:generation_tokens_total[1m]))" }
       ],
-      "fieldConfig": { "defaults": { "unit": "none", "decimals": 1 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "none", "decimals": 1 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area", "textMode": "auto" }
     },
     {
@@ -44,7 +44,7 @@
       "targets": [
         { "refId": "A", "expr": "sum(node_total_hourly_cost and on(node) max by (node) (kube_pod_info{namespace=\"serving\", pod=~\"vllm-.*\"}))" }
       ],
-      "fieldConfig": { "defaults": { "unit": "currencyUSD", "decimals": 3 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "currencyUSD", "decimals": 3 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "auto" }
     },
     {
@@ -56,13 +56,61 @@
         { "refId": "A", "expr": "sum(vllm:num_requests_running)", "legendFormat": "running" },
         { "refId": "B", "expr": "sum(vllm:num_requests_waiting)", "legendFormat": "waiting" }
       ],
-      "fieldConfig": { "defaults": { "unit": "none", "decimals": 0 }, "overrides": [] },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" }, "unit": "none", "decimals": 0 }, "overrides": [] },
       "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "value_and_name" }
+    },
+    {
+      "type": "stat",
+      "title": "Availability, last hour",
+      "description": "Share of the past hour with a ready vLLM replica and under 1% failed API requests, counted from when vLLM was first ready. SLO: 99% (docs/slo.md).",
+      "gridPos": { "h": 8, "w": 4, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "slo:vllm_availability:1h" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 0.99 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "auto" }
+    },
+    {
+      "type": "stat",
+      "title": "Error budget left",
+      "description": "Of the hour's 36 s of allowed unavailability (1% of an hour). Below 0%, the past hour missed the SLO.",
+      "gridPos": { "h": 8, "w": 4, "x": 4, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "slo:vllm_error_budget_remaining:1h" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 0 }, { "color": "green", "value": 0.5 }] } }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "none", "textMode": "auto" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Error budget left over time",
+      "description": "The past hour's error budget at each moment. The line at 0 is the SLO.",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "slo:vllm_error_budget_remaining:1h", "legendFormat": "budget left" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "custom": { "thresholdsStyle": { "mode": "line" } }, "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 0 }] } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Alerts",
+      "description": "The vLLM alerts in platform/monitoring/vllm-slo.yaml, red while firing, blank where Prometheus has no data. Alertmanager is off, so they notify no one. The query lists each alert by name, so a new alert needs adding here too.",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "(max by (alertname) (ALERTS{alertstate=\"firing\", alertname=~\"VLLM.*\"}) or label_replace(vector(0), \"alertname\", \"VLLMUnavailable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMErrorBudgetExhausted\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTTFTHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMTimePerOutputTokenHigh\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMKVCacheFull\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodUnschedulable\", \"\", \"\") or label_replace(vector(0), \"alertname\", \"VLLMPodNotReady\", \"\", \"\")) and on() kube_deployment_spec_replicas{namespace=\"serving\", deployment=\"vllm\"}", "legendFormat": "{{alertname}}" }
+      ],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }, "mappings": [{ "type": "value", "options": { "0": { "text": "ok" }, "1": { "text": "firing" } } }], "custom": { "fillOpacity": 70, "lineWidth": 0 } }, "overrides": [] },
+      "options": { "showValue": "never", "mergeValues": true, "rowHeight": 0.8, "alignValue": "left", "legend": { "showLegend": false }, "tooltip": { "mode": "single" } }
     },
     {
       "type": "timeseries",
       "title": "Time to first token",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[1m])))", "legendFormat": "p50" },
@@ -74,7 +122,7 @@
     {
       "type": "timeseries",
       "title": "Inter-token latency",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket[1m])))", "legendFormat": "p50" },
@@ -86,7 +134,7 @@
     {
       "type": "timeseries",
       "title": "Tokens / s",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "sum(rate(vllm:generation_tokens_total[1m]))", "legendFormat": "output" },
@@ -99,7 +147,7 @@
       "type": "timeseries",
       "title": "Queue depth",
       "description": "Requests in the running batch, and requests waiting for KV cache space.",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "sum(vllm:num_requests_running)", "legendFormat": "running" },
@@ -111,7 +159,7 @@
     {
       "type": "timeseries",
       "title": "KV cache usage",
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 21 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 29 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "max(vllm:kv_cache_usage_perc)", "legendFormat": "used" }
@@ -122,7 +170,7 @@
     {
       "type": "timeseries",
       "title": "GPU utilization",
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 21 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 29 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "max(DCGM_FI_DEV_GPU_UTIL_RATIO or (DCGM_FI_DEV_GPU_UTIL / 100))", "legendFormat": "GPU" }
@@ -133,7 +181,7 @@
     {
       "type": "timeseries",
       "title": "GPU memory used",
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 21 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 29 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "max(DCGM_FI_DEV_FB_USED_BYTES or (DCGM_FI_DEV_FB_USED * 1048576))", "legendFormat": "used" }
@@ -144,7 +192,7 @@
     {
       "type": "timeseries",
       "title": "GPU power",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 29 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 37 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         { "refId": "A", "expr": "max(DCGM_FI_DEV_BOARD_POWER_WATTS or DCGM_FI_DEV_POWER_USAGE)", "legendFormat": "power" }
@@ -155,7 +203,7 @@
     {
       "type": "timeseries",
       "title": "$ per 1M output tokens",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 29 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 37 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {

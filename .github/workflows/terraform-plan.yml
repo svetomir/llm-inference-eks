@@ -39,14 +39,17 @@ jobs:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
       # Bootstrap-only inputs. Terraform ignores TF_VAR_ values a stack doesn't declare.
-      TF_VAR_state_bucket: ${{ vars.TF_STATE_BUCKET }}
+      # The state bucket's name and the plan role's ARN contain the account ID, so both
+      # are repository secrets, which GitHub masks in every log line: variables aren't
+      # masked, and step headers print them before the masking step below runs.
+      TF_VAR_state_bucket: ${{ secrets.TF_STATE_BUCKET }}
       TF_VAR_budget_email: ${{ secrets.BUDGET_EMAIL }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
           role-session-name: gha-plan-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
@@ -65,7 +68,7 @@ jobs:
       - name: Init
         run: >-
           terraform init
-          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}"
           -backend-config="region=${{ env.AWS_REGION }}"
           -backend-config="encrypt=true"
           -backend-config="use_lockfile=true"

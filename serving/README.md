@@ -9,9 +9,14 @@ vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVI
 | `vllm/aws-cli-config.yaml` | Turns on the AWS CLI's parallel (CRT) transfer client for `fetch-weights` | Argo CD |
 | `vllm/service.yaml` | ClusterIP service on port 8000 | Argo CD |
 | `vllm/serviceaccounts.yaml` | `vllm` (reads weights) and `model-sync` (writes them), each with a Pod Identity role from `infra/cluster/serving.tf` | Argo CD |
+| `vllm/scaledobject.yaml` | KEDA: 1 to 2 replicas on the requests vLLM is running | Argo CD |
+| `vllm/kustomization.yaml` | Lists the above, so Argo CD can swap in the image copy in ECR | Argo CD |
 | `jobs/sync-model.yaml` | Copies a model from Hugging Face to S3, once per model | hand |
+| `jobs/copy-image.yaml` | Copies the vLLM image to ECR, once per vLLM version | hand |
+| `jobs/load-test.yaml`, `jobs/slo-test.yaml` | The concurrency sweep and the SLO test (`bench/load_test.py`) | hand |
+| `jobs/failure-probe.yaml` | One request per second while a GPU node is lost (`bench/failure_probe.py`) | hand |
 
-The deployment has **0 replicas in Git**, so a bootstrap never starts a GPU node by itself. Scale it up by hand; Argo CD ignores the replica count.
+The deployment has 0 replicas in Git, but KEDA's ScaledObject keeps 1 to 2, so **every bootstrap starts a GPU node**. Argo CD ignores the replica count. To scale by hand, remove the ScaledObject first (see Session).
 
 ## Once per account
 
@@ -49,16 +54,15 @@ Then rerun `scripts/bootstrap.sh` (with `REVISION` if you track a branch). It fi
 
 ## Session
 
-Tools on the laptop: `brew install uv`. Start vLLM:
+Tools on the laptop: `brew install uv`. KEDA starts one vLLM replica as soon as the cluster is bootstrapped; watch it come up:
 
 ```bash
-kubectl -n serving scale deployment vllm --replicas=1
 kubectl -n serving get pods -w
 ```
 
-From zero this takes several minutes: Karpenter launches a g6 node, `fetch-weights` copies the model to NVMe, the node pulls the vLLM image, and vLLM loads the weights onto the GPU. The pod is `1/1 Running` when it's ready.
+From zero this takes about 6.5 minutes: Karpenter launches a g6 node, `fetch-weights` copies the model to NVMe, the node pulls the vLLM image, and vLLM loads the weights onto the GPU. The pod is `1/1 Running` when it's ready.
 
-While `vllm/scaledobject.yaml` exists, KEDA owns the replica count instead, between 1 and 2 on the requests vLLM is running. It starts one replica as soon as the cluster is bootstrapped and undoes any manual scaling within seconds, including scaling to 0 to stop GPU spending. `bench/cold_start.py` scales by hand, so it needs the ScaledObject removed first.
+While `vllm/scaledobject.yaml` exists, KEDA owns the replica count, between 1 and 2 on the requests vLLM is running, and undoes any manual scaling within seconds, including scaling to 0. `bench/cold_start.py` and the failure test below scale by hand, so they need the ScaledObject removed from `vllm/kustomization.yaml` first.
 
 Then, in a second terminal, forward the port:
 
@@ -199,7 +203,7 @@ sed 's/value: "1"/value: "2"/' \
   serving/jobs/failure-probe.yaml | kubectl apply -f -
 ```
 
-Stop GPU spending without destroying the cluster:
+With the ScaledObject in Git, the way to stop GPU spending is to end the session (`scripts/teardown.sh`, then destroy). Without it, scale to 0:
 
 ```bash
 kubectl -n serving scale deployment vllm --replicas=0

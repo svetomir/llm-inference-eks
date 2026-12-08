@@ -28,6 +28,11 @@ spec:
           operator: Gt
           values: ["6"]
       expireAfter: 720h
+      # Prometheus carries karpenter.sh/do-not-disrupt (platform/apps/templates/
+      # kube-prometheus-stack.yaml), which also blocks draining its node when the node
+      # is deleted. Without a limit, scripts/teardown.sh waited on it (2026-12-08); this
+      # removes such pods after 5 minutes. Consolidation still leaves them alone.
+      terminationGracePeriod: 5m
   limits:
     cpu: 16
     memory: 64Gi

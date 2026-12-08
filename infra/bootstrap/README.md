@@ -23,4 +23,4 @@ terraform -chdir=infra/bootstrap plan -out=tfplan
 terraform -chdir=infra/bootstrap apply tfplan
 ```
 
-Then store the `ci_plan_role_arn` output as the `AWS_PLAN_ROLE_ARN` variable of the GitHub repo.
+Then store the `ci_plan_role_arn` output as the `AWS_PLAN_ROLE_ARN` secret of the GitHub repo, and the state bucket's name as the `TF_STATE_BUCKET` secret. Both contain the account ID: GitHub masks secrets in workflow logs, but not variables.

@@ -11,6 +11,9 @@ permissions:
 env:
   TERRAFORM_VERSION: 1.15.2
   PREK_VERSION: 0.6.0
+  PROMETHEUS_VERSION: 3.16.0
+  # From the release's sha256sums.txt, for prometheus-<version>.linux-amd64.tar.gz.
+  PROMETHEUS_SHA256: 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34
 
 jobs:
   hooks:
@@ -35,6 +38,29 @@ jobs:
         env:
           SKIP: gitleaks
         run: pipx run --spec "prek==${PREK_VERSION}" prek run --all-files
+
+  rules:
+    name: alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # promtool comes in the Prometheus release tarball; check it against its checksum.
+      - name: Install promtool
+        run: |
+          name="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+          base="https://github.com/prometheus/prometheus/releases/download"
+          curl -fsSLo prometheus.tar.gz \
+            "${base}/v${PROMETHEUS_VERSION}/${name}.tar.gz"
+          echo "${PROMETHEUS_SHA256}  prometheus.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf prometheus.tar.gz -C "${RUNNER_TEMP}/bin" \
+            --strip-components=1 "${name}/promtool"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      # yq is preinstalled on GitHub's Ubuntu runners.
+      - name: Check and test the rules
+        run: platform/monitoring/tests/check-rules.sh
 
   secrets:
     name: secret scan

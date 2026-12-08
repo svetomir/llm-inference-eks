@@ -38,9 +38,19 @@ spec:
             nodeSelector:
               pool: cpu
             retention: 2d
+            # Metrics live in an emptyDir, so moving the pod loses them. On 2026-12-08
+            # Karpenter consolidated the spot node under Prometheus mid-test, to save $0.01
+            # an hour. This keeps Karpenter from moving it voluntarily; a spot interruption
+            # still can. Node deletion waits at most the cpu NodePool's
+            # terminationGracePeriod for it.
+            podMetadata:
+              annotations:
+                karpenter.sh/do-not-disrupt: "true"
             # Pick up every ServiceMonitor and PodMonitor, not only this release's.
             serviceMonitorSelectorNilUsesHelmValues: false
             podMonitorSelectorNilUsesHelmValues: false
+            # Likewise every PrometheusRule (platform/monitoring/vllm-slo.yaml).
+            ruleSelectorNilUsesHelmValues: false
             resources:
               requests:
                 cpu: 500m
