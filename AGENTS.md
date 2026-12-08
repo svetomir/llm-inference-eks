@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-Weekend 5 (publish) is on branch `publish`, PR #7 (2026-12-08). The README has the results, an architecture diagram, cost per hour and how to run it; `docs/runbook.md` covers four failures; `docs/write-up.md` tells the story from $0.94 to $0.25. SLOs (99% availability over an hour, plus the two latency limits) are Prometheus rules with unit tests in CI (`platform/monitoring/vllm-slo.yaml`, `docs/slo.md`), checked in a live session: the latency alert fired at 3.69 requests/s, and deleting both replicas spent the hour's error budget. Left: the public-repo hygiene check, then merge and make the repo public.
+Weekend 5 is done (2026-12-08, PR #7). The README has the results, an architecture diagram, cost per hour and how to run it; `docs/runbook.md` covers four failures; `docs/write-up.md` tells the story from $0.94 to $0.25. SLOs (99% availability over an hour, plus the two latency limits) are Prometheus rules with unit tests in CI (`platform/monitoring/vllm-slo.yaml`, `docs/slo.md`), checked in a live session: the latency alert fired at 3.69 requests/s, and deleting both replicas spent the hour's error budget. The public-repo hygiene check passed: gitleaks found nothing in all 16 commits, no account ID or private name appears in Git or in any PR comment or its edit history, and the 13 old Terraform plan runs whose logs showed the account ID had their logs deleted. Next: merge, then make the repo public.
 
 Weekend 4 is done (2026-12-06). The best configuration, Qwen3-8B-AWQ with an FP8 KV cache, costs $0.25 per 1M output tokens within the SLO (TTFT p95 ≤ 2 s, time per output token p50 ≤ 100 ms, under random arrivals), against BF16's $0.94: 3.7× cheaper, with no measurable loss on GSM8K (`docs/optimizations.md`). Also measured: FP8 kernels on the L4, spot pricing, prefix caching, chunked prefill (`docs/optimizations.md`); one replica vs two under node loss (`docs/failure-test.md`); the cold start with the image from ECR (`docs/cold-start.md`); KEDA, and scale to zero analysed, not run (`docs/autoscaling.md`). Weekend 5 (publish) followed.
 
@@ -65,6 +65,7 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 This repo will be public.
 
 - No secrets, tokens, kubeconfigs, AWS account IDs or local profile names in Git. The Hugging Face token lives in AWS Secrets Manager.
+- Values that contain the account ID, such as the plan role's ARN and the state bucket's name, go in GitHub repository secrets, never variables. Actions logs of a public repo are readable by anyone, and GitHub masks only secrets.
 - Keep the repo self-contained: no references to other organizations' internal systems.
 
 ### Benchmarks
