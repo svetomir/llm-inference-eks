@@ -45,6 +45,7 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 ### Changes and applies
 
 - The agent proposes, CI plans and checks, the human applies. Never run `terraform apply`, `destroy` or `import`, state-changing `terraform state` commands, or mutating `kubectl`, `helm`, `argocd` or `aws` commands.
+- Every change reaches `main` through a pull request. A GitHub ruleset blocks direct pushes, force pushes and deletion, and requires the `pre-commit hooks`, `alert rules` and `secret scan` checks. Nobody can bypass it, the owner included. Pull requests merge by squash only.
 - `.claude/hooks/guard_mutations.py` blocks those commands for Claude Code. It is a seatbelt, not a sandbox: never route around it through scripts, Makefiles or `bash -c`.
 - When a change needs an apply, give the exact command for the human to run and what its plan should show.
 - Cluster state comes from Git through ArgoCD. Fix drift by changing the manifest, never by hand.
@@ -62,9 +63,9 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 
 ### Public repo hygiene
 
-This repo will be public.
+This repo is public.
 
-- No secrets, tokens, kubeconfigs, AWS account IDs or local profile names in Git. The Hugging Face token lives in AWS Secrets Manager.
+- No secrets, tokens, kubeconfigs, AWS account IDs or local profile names in Git.
 - Values that contain the account ID, such as the plan role's ARN and the state bucket's name, go in GitHub repository secrets, never variables. Actions logs of a public repo are readable by anyone, and GitHub masks only secrets.
 - Keep the repo self-contained: no references to other organizations' internal systems.
 
