@@ -104,6 +104,11 @@ spec:
             - $(SGLANG_API_KEY)
             # Prometheus metrics on /metrics (sglang:* names), off by default.
             - --enable-metrics
+            # TUNED RUN (sglang-awq-kv-fp8-mixed-chunk), kept only if it beats the default.
+            # Puts new requests' prefill into the decode batch, as vLLM does. By default,
+            # each arrival's prefill runs as a step of its own and pauses every running
+            # request: about 2.7 such steps a second at 3.45 requests/s.
+            - --enable-mixed-chunk
           env:
             - name: SGLANG_API_KEY
               valueFrom:
