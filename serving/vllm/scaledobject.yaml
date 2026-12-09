@@ -12,6 +12,10 @@ kind: ScaledObject
 metadata:
   name: vllm
   namespace: serving
+  # SESSION ONLY (sglang branch), removed before merging: KEDA holds vLLM at 0 so SGLang
+  # gets the GPU node vLLM ran on (serving/README.md, SGLang).
+  annotations:
+    autoscaling.keda.sh/paused-replicas: "0"
 spec:
   scaleTargetRef:
     name: vllm

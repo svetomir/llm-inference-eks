@@ -15,7 +15,8 @@ metadata:
   labels:
     app: sglang
 spec:
-  replicas: 0
+  # SESSION ONLY (sglang branch), back to 0 before merging.
+  replicas: 1
   # One GPU per node: a rolling update would need a second GPU for the new pod.
   strategy:
     type: Recreate
