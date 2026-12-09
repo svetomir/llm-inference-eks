@@ -35,7 +35,7 @@ The 4 min 15 s difference is the node launch plus the image pull. That's what ke
 | Total | 7 min 51 s | 6 min 28 s |
 
 - **The 83 s saved all come from the smaller weights:** 52 s less to download, 27 s less to load onto the GPU.
-- **ECR didn't make the pull faster.** The kubelet pulled 10.04 GB in 185 s, 54 MB/s, about as long as from Docker Hub through the NAT gateway. Two different network paths giving the same time point to the node, not the network: containerd decompresses gzip layers on one core and unpacks them one after another. That's inferred; the pull's own stages weren't timed.
+- **ECR didn't make the pull faster.** The kubelet pulled 10.04 GB in 185 s, 54 MB/s, about as long as from Docker Hub through the NAT gateway. Two different network paths giving the same time point to the node, not the network: containerd decompresses gzip layers on one core and unpacks them one after another. That's inferred; the pull's own stages weren't timed. SGLang's 16 GB image later pulled at 58 MB/s from Docker Hub on the same node type (`docs/sglang.md`), which fits.
 - **ECR still saves about $0.45 per new GPU node:** the layers come through the VPC's free S3 gateway endpoint instead of the NAT gateway, which charges $0.045 per GB. A cold start's GPU time costs about $0.09, so the NAT charge was the larger cost of each scale-up.
 - **What would shorten the pull:** zstd-compressed layers, which decompress several times faster than gzip; AWS's SOCI snapshotter in its parallel-pull mode, not checked against this node image; or a node snapshot with the image already on it, which removes the pull.
 

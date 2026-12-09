@@ -1,8 +1,8 @@
-# Runs bench/load_test.py's SLO test against vLLM from inside the cluster: requests
-# arrive at random (Poisson) at each rate in RATES, and each rate's row records whether
-# it meets the SLO in AGENTS.md. Applied by hand (serving/README.md), from the same
-# ConfigMap as load-test.yaml. Stops raising the rate once TTFT p95 passes 10 s, so a
-# run takes about 2.5 minutes per rate it reaches.
+# Runs bench/load_test.py's SLO test against vLLM (or SGLang, with ENGINE) from inside
+# the cluster: requests arrive at random (Poisson) at each rate in RATES, and each rate's
+# row records whether it meets the SLO in AGENTS.md. Applied by hand
+# (serving/README.md), from the same ConfigMap as load-test.yaml. Stops raising the rate
+# once TTFT p95 passes 10 s, so a run takes about 2.5 minutes per rate it reaches.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -31,6 +31,9 @@ spec:
             # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
             - name: WORKLOAD
               value: random
+            # vllm, or sglang for the SGLang stretch (bench/load_test.py --engine).
+            - name: ENGINE
+              value: vllm
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -40,7 +43,8 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
-              python /bench/load_test.py --config "$CONFIG" --rates "$RATES" --workload "$WORKLOAD"
+              python /bench/load_test.py --config "$CONFIG" --rates "$RATES" --workload "$WORKLOAD" \
+                --engine "$ENGINE"
           resources:
             requests:
               cpu: "2"

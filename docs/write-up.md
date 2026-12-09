@@ -75,6 +75,7 @@ The caveat: the FP8 cache also switched vLLM's attention backend to FlashInfer, 
 | Chunked prefill, with every 10th prompt ~6,000 tokens | The chunk size sets how long other streams stall: 0.2 s at 512 tokens, 0.7 s at the default 2,048, 2 s at 8,192. TTFT barely moves. |
 | Spot instead of on-demand (priced, not run: AWS declined my G spot quota) | $0.16 to $0.23 per 1M output tokens, but g6.xlarge is in the worst interruption band, with more than 20% of instances reclaimed a month. Only sensible with a second replica. |
 | vLLM image from ECR instead of Docker Hub | The pull stayed at about 3 minutes: it's bound by unpacking 10 GB of gzip layers on the node, not the network. It still saves about $0.45 of NAT traffic per new node. |
+| SGLang v1.0 instead of vLLM, on the same node | With one flag changed (mixed chunked prefill), the same limit and cost: 3.45 requests/s, $0.25. With its defaults, one rate step lower: each arriving request's prefill ran as a step of its own and paused every running stream. |
 
 ## What broke
 
@@ -100,4 +101,4 @@ The cluster is destroyed after every session, so each one starts from Git. A ses
 
 One GPU type, one 8B model, and synthetic prompts of fixed length. The comparisons ran on one node within a session: the same configuration on another day's node decoded faster near capacity (56 against 92 ms per token at 3.45 requests/s), so allow a margin across nodes. Even on one node, three runs of the same sample at 3.69 requests/s spread from 100 to 119 ms. And this is a test bench, not production traffic.
 
-The details, per experiment: [baseline](baseline.md), [optimizations](optimizations.md), [failure test](failure-test.md), [cold start](cold-start.md), [autoscaling](autoscaling.md), [SLOs and alerts](slo.md), and the [runbook](runbook.md).
+The details, per experiment: [baseline](baseline.md), [optimizations](optimizations.md), [failure test](failure-test.md), [cold start](cold-start.md), [autoscaling](autoscaling.md), [SLOs and alerts](slo.md), [SGLang](sglang.md), and the [runbook](runbook.md).

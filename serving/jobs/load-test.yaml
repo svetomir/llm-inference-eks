@@ -1,6 +1,7 @@
-# Runs bench/load_test.py against vLLM from inside the cluster, so laptop and Tailscale
-# latency stay out of the numbers. Applied by hand (serving/README.md): the script comes
-# from a ConfigMap created from bench/load_test.py, so the repo file is the only copy.
+# Runs bench/load_test.py against vLLM (or SGLang, with ENGINE) from inside the cluster,
+# so laptop and Tailscale latency stay out of the numbers. Applied by hand
+# (serving/README.md): the script comes from a ConfigMap created from
+# bench/load_test.py, so the repo file is the only copy.
 # Runs on a Graviton node from the cpu NodePool, off the GPU node.
 apiVersion: batch/v1
 kind: Job
@@ -24,6 +25,9 @@ spec:
             # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
             - name: WORKLOAD
               value: random
+            # vllm, or sglang for the SGLang stretch (bench/load_test.py --engine).
+            - name: ENGINE
+              value: vllm
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -33,7 +37,8 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
-              python /bench/load_test.py --config "$CONFIG" --workload "$WORKLOAD"
+              python /bench/load_test.py --config "$CONFIG" --workload "$WORKLOAD" \
+                --engine "$ENGINE"
           resources:
             requests:
               cpu: "2"

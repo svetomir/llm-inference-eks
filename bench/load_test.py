@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["openai>=1.50"]
 # ///
-"""Load test for vLLM: a fixed synthetic prompt set at several concurrency levels.
+"""Load test for the serving engine: a fixed synthetic prompt set at several concurrency levels.
 
 At each level it keeps N streaming completion requests in flight until the level's
 requests are done. Every request has a ~400-token prompt and generates exactly 256
@@ -12,7 +12,7 @@ inflate the numbers.
 
 Measured on the client: time to first token, time per output token, request and
 output-token throughput. Cost per 1M output tokens = price per hour of the GPU node
-vLLM runs on / output tokens per hour x 1,000,000, with the price from OpenCost
+the engine runs on / output tokens per hour x 1,000,000, with the price from OpenCost
 (through Prometheus).
 
 Runs in the cluster as serving/jobs/load-test.yaml (see serving/README.md). Prints
@@ -31,6 +31,10 @@ config is judged on the load each rate's sample actually delivered (AGENTS.md).
 block, from its own fixed seed, in front of every prompt, like a long system prompt.
 The default workload, random, is unchanged. Label such runs <config>@shared-prefix:
 the CSVs have no workload column, and prompt_tokens shows the longer prompts.
+
+--engine sglang (the SGLang stretch) sends the same requests to the sglang Service and
+prices the node SGLang runs on. The default, vllm, is unchanged. The CSVs have no engine
+column either, so the config label names it (sglang-awq-kv-fp8).
 """
 
 import argparse
@@ -136,10 +140,11 @@ def prometheus(url: str, query: str) -> list[dict]:
         return json.load(response)["data"]["result"]
 
 
-def gpu_node_price(url: str) -> tuple[str, str, float | None]:
-    """(instance type, capacity type, $/hour) of the node vLLM runs on, from OpenCost."""
+def gpu_node_price(url: str, engine: str) -> tuple[str, str, float | None]:
+    """(instance type, capacity type, $/hour) of the node the engine runs on, from OpenCost."""
     try:
-        pods = prometheus(url, 'kube_pod_info{namespace="serving", pod=~"vllm-.*"}')
+        # Only pods on a node: a replica KEDA added that's still Pending has node="".
+        pods = prometheus(url, f'kube_pod_info{{namespace="serving", pod=~"{engine}-.*", node!=""}}')
         node = pods[0]["metric"]["node"]
         cost = prometheus(url, f'node_total_hourly_cost{{node="{node}"}}')[0]
         spot = prometheus(url, f'kubecost_node_is_spot{{node="{node}"}}')
@@ -352,8 +357,11 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--base-url", default="http://vllm.serving:8000/v1")
-    parser.add_argument("--model", help="served model name; default: the one vLLM serves")
+    # The SGLang stretch added sglang; both Services listen on port 8000.
+    parser.add_argument("--engine", choices=["vllm", "sglang"], default="vllm",
+                        help="engine under test: its Service, and the node priced")
+    parser.add_argument("--base-url", help="default: http://<engine>.serving:8000/v1")
+    parser.add_argument("--model", help="served model name; default: the one the engine serves")
     parser.add_argument("--config", default="baseline", help="label for this run, e.g. baseline-bf16")
     # 32 joined in weekend 4: BF16's KV-cache wall (~29 requests) sits between 16 and 64.
     # Each level's prompts are seeded by seed + level, so the other levels didn't change.
@@ -383,12 +391,13 @@ async def main() -> int:
     if not api_key:
         print("VLLM_API_KEY is not set.", file=sys.stderr)
         return 1
-    client = AsyncOpenAI(base_url=args.base_url, api_key=api_key, timeout=600)
+    base_url = args.base_url or f"http://{args.engine}.serving:8000/v1"
+    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=600)
     # Each model variant has its own served name (qwen3-8b, qwen3-8b-fp8, ...), so the
     # model column records what actually ran.
     model = args.model or (await client.models.list()).data[0].id
-    instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus)
-    print(f"target {args.base_url}, model {model}, node {instance_type} ({capacity}), "
+    instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus, args.engine)
+    print(f"target {base_url}, model {model}, node {instance_type} ({capacity}), "
           f"${usd_per_hour}/h, workload {args.workload}", flush=True)
 
     print("warming up", flush=True)

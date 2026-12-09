@@ -1,0 +1,7 @@
+# Synced by the serving-sglang Argo CD app. The API key Secret (vllm-api-key) and the AWS
+# CLI config come from the serving app, in the same namespace.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment.yaml
+  - service.yaml

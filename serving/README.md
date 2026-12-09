@@ -2,6 +2,8 @@
 
 vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVIDIA L4, through the OpenAI-compatible API: BF16 for the baseline, or the [FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8) or [AWQ](https://huggingface.co/Qwen/Qwen3-8B-AWQ) variant named at the top of `vllm/deployment.yaml`. Argo CD syncs `vllm/` as the `serving` app.
 
+For the engine comparison, SGLang v1.0.0 serves the same AWQ weights with the same FP8 KV cache from `sglang/`, synced as the `serving-sglang` app (see [SGLang](#sglang)).
+
 | Path | Holds | Applied by |
 | --- | --- | --- |
 | `vllm/deployment.yaml` | vLLM: one GPU, weights fetched from S3 to local NVMe at startup, `--api-key` required | Argo CD |
@@ -11,9 +13,11 @@ vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVI
 | `vllm/serviceaccounts.yaml` | `vllm` (reads weights) and `model-sync` (writes them), each with a Pod Identity role from `infra/cluster/serving.tf` | Argo CD |
 | `vllm/scaledobject.yaml` | KEDA: 1 to 2 replicas on the requests vLLM is running | Argo CD |
 | `vllm/kustomization.yaml` | Lists the above, so Argo CD can swap in the image copy in ECR | Argo CD |
+| `sglang/deployment.yaml` | SGLang: the same weights, node and resources as vLLM; replicas set in Git, 0 between sessions | Argo CD |
+| `sglang/service.yaml` | ClusterIP service on port 8000, like vLLM's | Argo CD |
 | `jobs/sync-model.yaml` | Copies a model from Hugging Face to S3, once per model | hand |
 | `jobs/copy-image.yaml` | Copies the vLLM image to ECR, once per vLLM version | hand |
-| `jobs/load-test.yaml`, `jobs/slo-test.yaml` | The concurrency sweep and the SLO test (`bench/load_test.py`) | hand |
+| `jobs/load-test.yaml`, `jobs/slo-test.yaml` | The concurrency sweep and the SLO test (`bench/load_test.py`), against vLLM or SGLang (`ENGINE`) | hand |
 | `jobs/failure-probe.yaml` | One request per second while a GPU node is lost (`bench/failure_probe.py`) | hand |
 
 The deployment has 0 replicas in Git, but KEDA's ScaledObject keeps 1 to 2, so **every bootstrap starts a GPU node**. Argo CD ignores the replica count. To scale by hand, remove the ScaledObject first (see Session).
@@ -151,6 +155,54 @@ uv run bench/quality.py --config baseline-bf16
 uv run bench/quality.py --config fp8 --ref baseline-bf16
 ```
 
+## SGLang
+
+SGLang v1.0.0 serves the weights of vLLM's best configuration, Qwen3-8B-AWQ, with an FP8 KV cache (`--kv-cache-dtype fp8_e4m3`, vLLM's `fp8`), at the same 8,192-token context, on the same node with the same resources. SGLang picks the AWQ Marlin kernels and the FlashInfer attention backend on the L4 by itself. One setting differs from its defaults: `--enable-mixed-chunk` fits new requests' prefill into the decode step, as vLLM does, which brought it level with vLLM under random arrivals. The results are in `docs/sglang.md`.
+
+Only numbers from the same GPU node compare: vLLM's time per output token (p50) at 3.45 requests/s delivered was 92, 56 and 77 ms on three sessions' nodes. A GPU node holds one replica of either engine, so a session runs vLLM first and then hands its node to SGLang:
+
+1. On the session's branch, set the GPU NodePool's `nvidia.com/gpu` limit to 1 (`platform/karpenter/nodepool-gpu.yaml`). Karpenter then can't add a node for SGLang at the swap, so SGLang waits for vLLM's GPU; and a second vLLM replica that KEDA adds under load stays Pending, so every row prices one node.
+2. Bootstrap with `REVISION=<branch>`. KEDA starts vLLM; SGLang stays at 0.
+3. Run vLLM's tests, as above.
+4. Swap, in one commit: pause KEDA at 0 replicas in `vllm/scaledobject.yaml`,
+
+   ```yaml
+   metadata:
+     annotations:
+       autoscaling.keda.sh/paused-replicas: "0"
+   ```
+
+   and set `replicas: 1` in `sglang/deployment.yaml`. Push, then have Argo CD re-read Git for both apps and watch the pods:
+
+   ```bash
+   kubectl -n argocd annotate application serving \
+     argocd.argoproj.io/refresh=normal --overwrite
+   kubectl -n argocd annotate application serving-sglang \
+     argocd.argoproj.io/refresh=normal --overwrite
+   kubectl -n serving get pods -o wide -w
+   ```
+
+   The vLLM pod terminates and SGLang's starts on the same node. The first start pulls a 16 GB image from Docker Hub (about 4 min 40 s), and SGLang then takes about 5 minutes to start, most of it capturing prefill CUDA graphs. The pod is `1/1 Running` when it's ready.
+
+5. Check what SGLang chose by itself (the AWQ kernel, attention backend, KV cache size, CUDA graph sizes):
+
+   ```bash
+   kubectl -n serving logs deploy/sglang > /tmp/sglang-start.log
+   grep -i -E 'awq|marlin|attention|kv|graph|fraction|chunk' \
+     /tmp/sglang-start.log
+   ```
+
+6. Forward the port with `kubectl -n serving port-forward svc/sglang 8000:8000`; the smoke test and the quality check then work as for vLLM. Both engines use the same API key.
+7. Run the jobs with the engine swapped as well as the label:
+
+   ```bash
+   sed -e 's/value: baseline-bf16/value: sglang-awq-kv-fp8/' \
+       -e 's/value: vllm$/value: sglang/' \
+     serving/jobs/slo-test.yaml | kubectl apply -f -
+   ```
+
+While vLLM is paused, its availability alert (`VLLMUnavailable`) fires on the dashboard; Alertmanager is off, so nothing else happens. SGLang's metrics have `sglang:` names (`sglang:num_running_reqs`, `sglang:token_usage` for the KV cache, `sglang:cache_hit_rate` for the prefix cache): query them in Grafana's Explore, since the **vLLM serving** dashboard reads `vllm:` names. Before the branch merges, remove the pause, and set SGLang back to 0 replicas and the GPU limit back to 2.
+
 ## Failure test
 
 What a client sees when a GPU node disappears, with one replica and then two. GPU nodes are on-demand only, so a spot interruption can't be triggered; terminating the instance stands in for it, without the 2-minute warning spot would give, so it's the worst case. `bench/failure_probe.py` sends one request per second for 15 minutes through the `vllm` Service from a `cpu` node, with no retries, and records each request's outcome.
@@ -216,7 +268,7 @@ Karpenter removes the node about 5 minutes later.
 - **Thinking mode:** Qwen3 reasons in `<think>` blocks by default. Clients turn it off per request with `chat_template_kwargs: {"enable_thinking": false}`, as both scripts do.
 - **Context:** `--max-model-len=8192`, which leaves room for KV cache next to about 16 GB of weights on the 24 GB L4.
 - **Another model:** run the sync job with a new `MODEL` and job name, then change the S3 path in `fetch-weights` and `--model` and `--served-model-name` in `vllm/deployment.yaml`.
-- **Applying a change:** Argo CD polls Git every few minutes, so a pushed change to `vllm/` can sit unapplied for a while. Ask it to re-read Git right away, then check that the vLLM pod restarted before benchmarking:
+- **Applying a change:** Argo CD polls Git every few minutes, so a pushed change to `vllm/` (or `sglang/`, app `serving-sglang`) can sit unapplied for a while. Ask it to re-read Git right away, then check that the vLLM pod restarted before benchmarking:
 
   ```bash
   kubectl -n argocd annotate application serving \

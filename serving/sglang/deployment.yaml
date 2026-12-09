@@ -1,0 +1,178 @@
+# One SGLang replica on one L4, serving the same weights as vLLM's best configuration
+# (Qwen3-8B-AWQ with an FP8 KV cache), so the engine is the only thing that changes.
+# Same as serving/vllm/deployment.yaml: the weights from S3, the context length, the KV
+# cache dtype, the node and the resources. Everything else is SGLang's default, except
+# mixed chunked prefill (docs/sglang.md).
+#
+# The replica count lives here, in Git: 0 between sessions, and no ScaledObject. A GPU
+# node holds one replica of either engine, so a session runs vLLM first, then pauses its
+# ScaledObject at 0 and sets 1 here in the same commit, and SGLang starts on the node
+# vLLM left (serving/README.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sglang
+  namespace: serving
+  labels:
+    app: sglang
+spec:
+  replicas: 0
+  # One GPU per node: a rolling update would need a second GPU for the new pod.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sglang
+  template:
+    metadata:
+      labels:
+        app: sglang
+    spec:
+      # vLLM's ServiceAccount: its Pod Identity role reads the model bucket
+      # (infra/cluster/serving.tf), which is all fetch-weights needs.
+      serviceAccountName: vllm
+      # Kubernetes injects env vars for every Service in the namespace, so the sglang
+      # Service would become SGLANG_PORT=tcp://<ip>:8000 and more. SGLang 1.0 refuses to
+      # start on SGLANG_* variables it can't parse. Pods find services through DNS.
+      enableServiceLinks: false
+      nodeSelector:
+        pool: gpu
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      initContainers:
+        # The same copy as vLLM's (see serving/vllm/deployment.yaml for why the AWS CLI),
+        # with the CRT config from the serving app's aws-cli-config ConfigMap.
+        - name: fetch-weights
+          image: amazon/aws-cli:2.43.2
+          args:
+            - s3
+            - cp
+            - --recursive
+            - --only-show-errors
+            - s3://llm-inference-eks-models-x7k2p9/models/Qwen/Qwen3-8B-AWQ/
+            - /models/Qwen/Qwen3-8B-AWQ/
+          env:
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_CONFIG_FILE
+              value: /etc/aws/config
+          resources:
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              memory: 8Gi
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: aws-cli-config
+              mountPath: /etc/aws
+              readOnly: true
+      containers:
+        - name: sglang
+          # CUDA 13.0 build (SGLang dropped CUDA 12 images after 0.5.19); the GPU nodes'
+          # AMI ships driver 580, which is CUDA 13.0. About 16 GB compressed, from Docker
+          # Hub: one pull per session didn't justify an ECR copy.
+          image: lmsysorg/sglang:v1.0.0
+          # The image sets no entrypoint.
+          command: ["python3", "-m", "sglang.launch_server"]
+          # Flag and value as separate items, the form SGLang's docs use.
+          args:
+            - --model-path
+            - /models/Qwen/Qwen3-8B-AWQ
+            # The same served name as vLLM's; the bench CSVs' config column names the engine.
+            - --served-model-name
+            - qwen3-8b-awq
+            # No --quantization: SGLang reads AWQ from config.json and, on SM80 and newer,
+            # runs it with the Marlin kernels (awq_marlin), as vLLM does.
+            - --context-length
+            - "8192"
+            # vLLM's --kv-cache-dtype=fp8 is E4M3 on NVIDIA. The checkpoint has no KV scales,
+            # so both engines use a scale of 1.0.
+            - --kv-cache-dtype
+            - fp8_e4m3
+            # The default is 127.0.0.1, which the kubelet's probes and the Service can't reach.
+            - --host
+            - 0.0.0.0
+            - --port
+            - "30000"
+            # SGLang reads its API key only from this flag. Kubernetes fills in
+            # $(SGLANG_API_KEY) from env below; SGLang leaves the key out of what it logs.
+            - --api-key
+            - $(SGLANG_API_KEY)
+            # Prometheus metrics on /metrics (sglang:* names), off by default.
+            - --enable-metrics
+            # Puts new requests' prefill into the decode batch, as vLLM does. By default,
+            # each arrival's prefill runs as a step of its own and pauses every running
+            # request: about 2.7 such steps a second at 3.45 requests/s. Measured on the
+            # same node (sglang-awq-kv-fp8-mixed-chunk): time per output token p50 at
+            # 3.34 to 3.45 requests/s fell 20 to 25%, and 3.45 went from failing to passing.
+            - --enable-mixed-chunk
+            # Decode CUDA graphs stay at SGLang's default for the L4 (up to batch 48), though
+            # 50 to 100 requests run at once near the SLO limit: graphs up to batch 128
+            # (--cuda-graph-max-bs-decode 128, run sglang-awq-kv-fp8-mixed-chunk-graph128)
+            # made no measurable difference.
+          env:
+            - name: SGLANG_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vllm-api-key
+                  key: api-key
+            # Weights are local; never call Hugging Face.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 30000
+          # /ready is a flag SGLang sets once the model is loaded; it needs no API key.
+          # /health runs a one-token generation and waits up to 20 s for output, so it's
+          # only the liveness check, with a timeout to match: as a readiness probe with the
+          # default 1 s timeout, a busy server would drop out of the Service mid-test.
+          # The startup probe allows 30 minutes: the image ships FlashInfer's prebuilt
+          # kernels but not its JIT cache, so the first start may compile some on 4 vCPUs.
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 25
+            failureThreshold: 3
+          resources:
+            # The same as vLLM's: fits a g6.xlarge (4 vCPU, 16 GiB) after system daemons.
+            requests:
+              cpu: "3"
+              memory: 12Gi
+              nvidia.com/gpu: 1
+            limits:
+              memory: 14Gi
+              nvidia.com/gpu: 1
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          emptyDir:
+            sizeLimit: 40Gi
+        - name: aws-cli-config
+          configMap:
+            name: aws-cli-config
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi

@@ -1,0 +1,16 @@
+# In-cluster only, on port 8000 like vLLM's, so the bench scripts and port-forwards differ
+# only in the service name. Reach it with kubectl port-forward (see serving/README.md).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sglang
+  namespace: serving
+  labels:
+    app: sglang
+spec:
+  selector:
+    app: sglang
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
