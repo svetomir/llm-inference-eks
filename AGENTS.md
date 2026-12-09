@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-The SGLang stretch is in progress (branch `sglang`, started 2026-12-08). SGLang v1.0.0 serves the best configuration's weights, Qwen3-8B-AWQ with an FP8 KV cache (`serving/sglang/`, Argo CD app `serving-sglang`), and one session runs vLLM, then SGLang, on the same GPU node (procedure in `serving/README.md`). Two changes on the branch are for the session only and are reverted before it merges: the GPU NodePool's limit at 1 GPU, and the pause on vLLM's ScaledObject at the swap. Then the llm-d router stretch.
+The SGLang stretch is done (2026-12-09, branch `sglang`, `docs/sglang.md`). On the same GPU node, SGLang v1.0.0 with mixed chunked prefill (`--enable-mixed-chunk`) ties vLLM: $0.253 per 1M output tokens within the SLO at 3.45 requests/s, and GSM8K within chance. With its defaults it fell one rate step short ($0.257 at 3.39), because each arriving request's prefill ran as a step of its own and paused decoding. SGLang stays in `serving/sglang/` (Argo CD app `serving-sglang`) at 0 replicas; a comparison session swaps it onto vLLM's node (`serving/README.md`). Next: the llm-d router stretch, in a fresh session.
 
 Weekend 5 is done (2026-12-08, PR #7). The README has the results, an architecture diagram, cost per hour and how to run it; `docs/runbook.md` covers four failures; `docs/write-up.md` tells the story from $0.94 to $0.25. SLOs (99% availability over an hour, plus the two latency limits) are Prometheus rules with unit tests in CI (`platform/monitoring/vllm-slo.yaml`, `docs/slo.md`), checked in a live session: the latency alert fired at 3.69 requests/s, and deleting both replicas spent the hour's error budget. The public-repo hygiene check passed: gitleaks found nothing in all 16 commits, no account ID or private name appears in Git or in any PR comment or its edit history, and the 13 old Terraform plan runs whose logs showed the account ID had their logs deleted. The repo went public the same day (PR #8), with a ruleset on `main`.
 
@@ -80,14 +80,14 @@ This repo is public.
 - Every change that alters the math (model, KV-cache dtype, linear kernel) also runs `bench/quality.py` (the first 250 GSM8K test problems, thinking off, greedy) with `--ref baseline-bf16`, and reports the answers lost and gained.
 - Append every run to `bench/results.csv` with its configuration, throughput, TTFT p50 and p95, and $ per 1M output tokens. SLO tests go to `bench/slo.csv`, failure tests to `bench/failure.csv` (per-request records in `bench/failure/`), cold-start runs to `bench/cold_start.csv`, quality runs to `bench/quality.csv` (per-problem results in `bench/quality/`). Never edit past rows in any of them.
 - `bench/load_test.py` prices one node. KEDA can add a second replica under load, so check `kubectl -n serving get hpa` before a run, and note any run on two replicas in its write-up, as `docs/slo.md` does for the 2026-12-08 runs at 4.0 and 8.0 requests/s.
-- Compare engines (or anything close to the SLO limit) only on the same GPU node in the same session. The same configuration at the same delivered load measured a time per output token p50 of 92, 56 and 77 ms on three sessions' nodes.
+- Compare engines (or anything close to the SLO limit) only on the same GPU node in the same session. The same configuration at the same delivered load measured a time per output token p50 of 92, 56 and 77 ms on three sessions' nodes. Even on one node, two near-identical runs differed by up to 15% at a single rate, so treat smaller differences at one rate as noise.
 - Cost per 1M output tokens = node price per hour / output tokens per hour × 1,000,000.
 
 ### Scope
 
 Out of scope unless asked: KServe, a service mesh, multi-GPU serving and fine-tuning. Two optional weekend 4 stretches, and nothing else from them before then:
 
-- SGLang: the same benchmark against a second engine.
+- SGLang: the same benchmark against a second engine. Done (`docs/sglang.md`).
 - llm-d router: its prefix-aware Endpoint Picker in standalone mode, compared with a plain Service across two vLLM replicas. Only the router; llm-d's prefill/decode disaggregation and expert parallelism need more GPUs than this project runs.
 
 ## Roadmap

@@ -45,10 +45,7 @@ spec:
       expireAfter: 720h
   limits:
     cpu: 16
-    # SESSION ONLY (sglang branch), back to 2 before merging. With one GPU, Karpenter
-    # can't add a node when vLLM hands its GPU to SGLang, so both engines run on the
-    # same L4; and KEDA's second vLLM replica stays Pending, so each row prices one node.
-    nvidia.com/gpu: 1
+    nvidia.com/gpu: 2
   disruption:
     consolidationPolicy: WhenEmptyOrUnderutilized
     consolidateAfter: 5m

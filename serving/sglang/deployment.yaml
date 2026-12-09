@@ -1,7 +1,8 @@
 # One SGLang replica on one L4, serving the same weights as vLLM's best configuration
 # (Qwen3-8B-AWQ with an FP8 KV cache), so the engine is the only thing that changes.
 # Same as serving/vllm/deployment.yaml: the weights from S3, the context length, the KV
-# cache dtype, the node and the resources. Everything else is SGLang's default.
+# cache dtype, the node and the resources. Everything else is SGLang's default, except
+# mixed chunked prefill (docs/sglang.md).
 #
 # The replica count lives here, in Git: 0 between sessions, and no ScaledObject. A GPU
 # node holds one replica of either engine, so a session runs vLLM first, then pauses its
@@ -15,8 +16,7 @@ metadata:
   labels:
     app: sglang
 spec:
-  # SESSION ONLY (sglang branch), back to 0 before merging.
-  replicas: 1
+  replicas: 0
   # One GPU per node: a rolling update would need a second GPU for the new pod.
   strategy:
     type: Recreate
@@ -110,12 +110,10 @@ spec:
             # same node (sglang-awq-kv-fp8-mixed-chunk): time per output token p50 at
             # 3.34 to 3.45 requests/s fell 20 to 25%, and 3.45 went from failing to passing.
             - --enable-mixed-chunk
-            # TUNED RUN (sglang-awq-kv-fp8-mixed-chunk-graph128), kept only if it beats
-            # mixed chunks alone. On the L4, SGLang captures decode CUDA graphs only up to
-            # batch 48, and 50 to 98 requests ran at once at 3.45 requests/s, so every
-            # decode step ran without graphs.
-            - --cuda-graph-max-bs-decode
-            - "128"
+            # Decode CUDA graphs stay at SGLang's default for the L4 (up to batch 48), though
+            # 50 to 100 requests run at once near the SLO limit: graphs up to batch 128
+            # (--cuda-graph-max-bs-decode 128, run sglang-awq-kv-fp8-mixed-chunk-graph128)
+            # made no measurable difference.
           env:
             - name: SGLANG_API_KEY
               valueFrom:

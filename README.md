@@ -32,6 +32,7 @@ Also measured on the best configuration:
 | Cold start, from no GPU node to the first token | 6 min 28 s; pulling the 10 GB vLLM image is about half of it | [`cold-start.md`](docs/cold-start.md) |
 | KEDA scale-out under a burst | KEDA added a replica within a minute, but AWS had no g6 capacity for 7.5 minutes; the replica was ready after the burst ended. On a second try AWS had capacity, and two replicas carried 7.86 requests/s | [`autoscaling.md`](docs/autoscaling.md) |
 | SLO alerts on a live cluster | The latency alert fired at 3.69 requests/s; deleting both replicas left none ready for 2 min 14 s, which spent the hour's error budget and fired the availability alerts | [`slo.md`](docs/slo.md#on-a-live-cluster) |
+| SGLang v1.0 instead of vLLM, on the same node | With one flag changed (mixed chunked prefill), the same limit and cost as vLLM: 3.45 requests/s and $0.25, with GSM8K within chance. With its defaults, one rate step lower ($0.257). It starts about 4.5 minutes slower from no GPU node | [`sglang.md`](docs/sglang.md) |
 | Scale to zero (analysed, not run) | Saves money only on idle spells longer than about 12 minutes, and the first request then waits 6 to 14 minutes | [`autoscaling.md`](docs/autoscaling.md#scale-to-zero-analysed-not-run) |
 
 ## Architecture
@@ -168,11 +169,12 @@ Changes are written with an AI coding agent (Claude Code) under one rule: the ag
 - [`docs/cold-start.md`](docs/cold-start.md): from no GPU node to the first token, stage by stage
 - [`docs/autoscaling.md`](docs/autoscaling.md): KEDA under a burst, and scale to zero
 - [`docs/slo.md`](docs/slo.md): the SLOs, the error budget and the alerts
+- [`docs/sglang.md`](docs/sglang.md): SGLang against vLLM on the same node
 - [`docs/runbook.md`](docs/runbook.md): what to do when it breaks
 
 ## Not covered
 
-Spot GPUs were priced, not run: AWS declined this account's spot quota for G instances. Out of scope: KServe, a service mesh, multi-GPU serving, fine-tuning, and a second engine (SGLang) or router (llm-d).
+Spot GPUs were priced, not run: AWS declined this account's spot quota for G instances. Out of scope: KServe, a service mesh, multi-GPU serving, fine-tuning, and a prefix-aware router (llm-d).
 
 ## License
 

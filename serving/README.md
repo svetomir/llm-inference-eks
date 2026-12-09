@@ -157,7 +157,7 @@ uv run bench/quality.py --config fp8 --ref baseline-bf16
 
 ## SGLang
 
-SGLang v1.0.0 serves the weights of vLLM's best configuration, Qwen3-8B-AWQ, with an FP8 KV cache (`--kv-cache-dtype fp8_e4m3`, vLLM's `fp8`), at the same 8,192-token context, on the same node with the same resources. Everything else is SGLang's default: it picks the AWQ Marlin kernels and the FlashInfer attention backend on the L4 by itself. The engine is the one change.
+SGLang v1.0.0 serves the weights of vLLM's best configuration, Qwen3-8B-AWQ, with an FP8 KV cache (`--kv-cache-dtype fp8_e4m3`, vLLM's `fp8`), at the same 8,192-token context, on the same node with the same resources. SGLang picks the AWQ Marlin kernels and the FlashInfer attention backend on the L4 by itself. One setting differs from its defaults: `--enable-mixed-chunk` fits new requests' prefill into the decode step, as vLLM does, which brought it level with vLLM under random arrivals. The results are in `docs/sglang.md`.
 
 Only numbers from the same GPU node compare: vLLM's time per output token (p50) at 3.45 requests/s delivered was 92, 56 and 77 ms on three sessions' nodes. A GPU node holds one replica of either engine, so a session runs vLLM first and then hands its node to SGLang:
 
@@ -182,7 +182,7 @@ Only numbers from the same GPU node compare: vLLM's time per output token (p50) 
    kubectl -n serving get pods -o wide -w
    ```
 
-   The vLLM pod terminates and SGLang's starts on the same node. The first start pulls a 16 GB image from Docker Hub. The pod is `1/1 Running` when it's ready.
+   The vLLM pod terminates and SGLang's starts on the same node. The first start pulls a 16 GB image from Docker Hub (about 4 min 40 s), and SGLang then takes about 5 minutes to start, most of it capturing prefill CUDA graphs. The pod is `1/1 Running` when it's ready.
 
 5. Check what SGLang chose by itself (the AWQ kernel, attention backend, KV cache size, CUDA graph sizes):
 
