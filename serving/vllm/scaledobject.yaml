@@ -12,6 +12,10 @@ kind: ScaledObject
 metadata:
   name: vllm
   namespace: serving
+  # SESSION ONLY (router stretch, docs/router.md): hold two replicas from bootstrap to
+  # teardown, so a lull can't drop one mid-comparison. Remove before merging.
+  annotations:
+    autoscaling.keda.sh/paused-replicas: "2"
 spec:
   scaleTargetRef:
     name: vllm

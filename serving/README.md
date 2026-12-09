@@ -4,6 +4,8 @@ vLLM v0.34.0 serving [Qwen3-8B](https://huggingface.co/Qwen/Qwen3-8B) on one NVI
 
 For the engine comparison, SGLang v1.0.0 serves the same AWQ weights with the same FP8 KV cache from `sglang/`, synced as the `serving-sglang` app (see [SGLang](#sglang)).
 
+For the router comparison, the llm-d router (llm-d-router v1.1.0) sits in front of the vLLM pods as a second way in, next to the `vllm` Service: one pod with its Endpoint Picker and Envoy, synced from `platform/apps/templates/serving-router.yaml` as the `serving-router` app (see [Router](#router)).
+
 | Path | Holds | Applied by |
 | --- | --- | --- |
 | `vllm/deployment.yaml` | vLLM: one GPU, weights fetched from S3 to local NVMe at startup, `--api-key` required | Argo CD |
@@ -17,8 +19,8 @@ For the engine comparison, SGLang v1.0.0 serves the same AWQ weights with the sa
 | `sglang/service.yaml` | ClusterIP service on port 8000, like vLLM's | Argo CD |
 | `jobs/sync-model.yaml` | Copies a model from Hugging Face to S3, once per model | hand |
 | `jobs/copy-image.yaml` | Copies the vLLM image to ECR, once per vLLM version | hand |
-| `jobs/load-test.yaml`, `jobs/slo-test.yaml` | The concurrency sweep and the SLO test (`bench/load_test.py`), against vLLM or SGLang (`ENGINE`) | hand |
-| `jobs/failure-probe.yaml` | One request per second while a GPU node is lost (`bench/failure_probe.py`) | hand |
+| `jobs/load-test.yaml`, `jobs/slo-test.yaml` | The concurrency sweep and the SLO test (`bench/load_test.py`), against vLLM or SGLang (`ENGINE`), through the Service or the llm-d router (`TARGET`) | hand |
+| `jobs/failure-probe.yaml` | One request per second while a GPU node is lost (`bench/failure_probe.py`), through the Service or the router (`TARGET`) | hand |
 
 The deployment has 0 replicas in Git, but KEDA's ScaledObject keeps 1 to 2, so **every bootstrap starts a GPU node**. Argo CD ignores the replica count. To scale by hand, remove the ScaledObject first (see Session).
 
@@ -94,7 +96,7 @@ uv run bench/cold_start.py --warm   # pod restart on a running GPU node
 
 The full run first scales to 0 and waits for Karpenter to remove the GPU node, which takes about 6 minutes.
 
-Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16, 32 and 64 with ~400-token prompts and 256 output tokens each, takes about 7 minutes, and prints one `RESULT` line per level:
+Load test (`bench/load_test.py`), from inside the cluster so laptop latency stays out of the numbers. It runs concurrency 1, 4, 16, 32 and 64 with ~400-token prompts and 256 output tokens each, takes about 9 minutes, and prints one `RESULT` line per level, and for vLLM one `ROUTING` line too: the requests each replica served and how much of their prompts its prefix cache held (read from Prometheus, 30 s after each level):
 
 ```bash
 kubectl -n serving create configmap load-test-script \
@@ -108,6 +110,8 @@ kubectl -n serving wait job/load-test \
 kubectl -n serving logs job/load-test > /tmp/load-test.log
 grep '^RESULT,' /tmp/load-test.log \
   | cut -d, -f2- >> bench/results.csv
+grep '^ROUTING,' /tmp/load-test.log \
+  | cut -d, -f2- >> bench/routing.csv
 ```
 
 The block waits for the job to finish, then saves its log and appends its rows to `bench/results.csv` straight away. Don't wait longer: Karpenter can remove the job's `cpu` node a minute after the job ends (`consolidateAfter: 1m`), and the pod's logs go with it. To watch, follow the log from a second terminal, where interrupting it costs nothing:
@@ -125,7 +129,7 @@ sed 's/value: baseline-bf16/value: fp8/' \
   serving/jobs/load-test.yaml | kubectl apply -f -
 ```
 
-SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.75 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 2.5 minutes per rate. Label it the same way:
+SLO test, from the same ConfigMap: requests arrive at random (Poisson) at rising rates, 0.5 to 3.75 per second, and each rate's row says whether it meets the SLO in AGENTS.md. It stops once TTFT p95 passes 10 s, and takes about 3 minutes per rate. Label it the same way:
 
 ```bash
 kubectl -n serving delete job slo-test --ignore-not-found
@@ -136,11 +140,13 @@ kubectl -n serving wait job/slo-test \
 kubectl -n serving logs job/slo-test > /tmp/slo-test.log
 grep '^SLO,' /tmp/slo-test.log \
   | cut -d, -f2- >> bench/slo.csv
+grep '^ROUTING,' /tmp/slo-test.log \
+  | cut -d, -f2- >> bench/routing.csv
 ```
 
 Watch it with `kubectl -n serving logs -f job/slo-test` from a second terminal, as with the load test. Send vLLM nothing else while either test runs, including the quality check below: extra requests change the latencies being measured.
 
-Both jobs take a `WORKLOAD`: `random` (the default, every baseline run), `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching, or `mixed`, where every 10th prompt is ~6,000 tokens, for chunked prefill. `mixed` also prints a `MIXED` line per level, with TTFT for short and long prompts apart and the gaps between streamed tokens; append those to `bench/mixed.csv` with `grep '^MIXED,' … | cut -d, -f2-`. The CSVs have no workload column, so label those runs `<config>@<workload>`, swapping both values as you apply:
+Both jobs take a `WORKLOAD`: `random` (the default, every baseline run), `shared-prefix`, where every prompt starts with the same ~1,000-token block, for prefix caching, `mixed`, where every 10th prompt is ~6,000 tokens, for chunked prefill, or `multi-prefix`, where each prompt starts with one of `PREFIXES` such blocks (8 by default), for the router. `mixed` also prints a `MIXED` line per level, with TTFT for short and long prompts apart and the gaps between streamed tokens; append those to `bench/mixed.csv` with `grep '^MIXED,' … | cut -d, -f2-`. The CSVs have no workload column, so label those runs `<config>@<workload>`, swapping both values as you apply:
 
 ```bash
 sed -e 's/value: baseline-bf16/value: awq-kv-fp8@shared-prefix/' \
@@ -202,6 +208,72 @@ Only numbers from the same GPU node compare: vLLM's time per output token (p50) 
    ```
 
 While vLLM is paused, its availability alert (`VLLMUnavailable`) fires on the dashboard; Alertmanager is off, so nothing else happens. SGLang's metrics have `sglang:` names (`sglang:num_running_reqs`, `sglang:token_usage` for the KV cache, `sglang:cache_hit_rate` for the prefix cache): query them in Grafana's Explore, since the **vLLM serving** dashboard reads `vllm:` names. Before the branch merges, remove the pause, and set SGLang back to 0 replicas and the GPU limit back to 2.
+
+## Router
+
+The llm-d router runs in standalone mode: one pod on a `cpu` node, with the Endpoint Picker (EPP) and Envoy, from the `llm-d-router-standalone` chart (`platform/apps/templates/serving-router.yaml`). Envoy listens on `llm-d-router-epp.serving:8081`, asks the EPP where each request should go, and sends it to that vLLM pod. The EPP finds the pods by their `app: vllm` label, so the router needs no Gateway API, InferencePool or service mesh. Both ways in reach the same pods: the `vllm` Service balances connections, the router balances requests and keeps each prompt prefix on the replica that has it cached. Its profile and the results are in `docs/router.md`.
+
+A comparison needs both replicas up for the whole session, on the same two nodes for both ways in:
+
+1. On the session's branch, pause KEDA at two replicas in `vllm/scaledobject.yaml`:
+
+   ```yaml
+   metadata:
+     annotations:
+       autoscaling.keda.sh/paused-replicas: "2"
+   ```
+
+   KEDA then holds two from bootstrap to teardown, and can't drop one in a lull between tests. The GPU NodePool's limit of 2 already allows both.
+2. Bootstrap with `REVISION=<branch>`. Two GPU nodes start. Check that both vLLM pods run on different nodes, and that the EPP found them and read their cache size:
+
+   ```bash
+   kubectl -n serving get pods -o wide
+   kubectl -n serving logs deploy/llm-d-router-epp -c epp \
+     | grep -i -E 'endpoint|block|capacity|error' | head -20
+   ```
+
+3. Smoke test through the router, with the port forwarded to it instead of to the Service:
+
+   ```bash
+   kubectl -n serving port-forward svc/llm-d-router-epp 8000:8081
+   uv run bench/smoke_test.py
+   ```
+
+4. Run every test twice, through the Service and then through the router, swapping `TARGET` as well as the label. For example, the SLO test at two replicas' rates:
+
+   ```bash
+   c=awq-kv-fp8-x2-router
+   kubectl -n serving delete job slo-test --ignore-not-found
+   sed -e "s/value: baseline-bf16/value: $c/" \
+       -e 's/value: service$/value: router/' \
+       -e 's/value: "0.5,0.75.*"/value: "5,6,6.5,7,7.5,8"/' \
+     serving/jobs/slo-test.yaml | kubectl apply -f -
+   ```
+
+   For the multi-prefix workload, also swap `WORKLOAD`, and `PREFIXES` for other than 8 blocks:
+
+   ```bash
+   c=awq-kv-fp8-x2-service@multi-prefix-128
+   sed -e "s/value: baseline-bf16/value: $c/" \
+       -e 's/value: random/value: multi-prefix/' \
+       -e 's/value: "8"/value: "128"/' \
+       -e 's/value: "0.5,0.75.*"/value: "3,4,4.5,5,5.5,6,6.5"/' \
+     serving/jobs/slo-test.yaml | kubectl apply -f -
+   ```
+
+   Save the log and append its `SLO` and `ROUTING` lines as above. vLLM's prefix caches and the router's record of where each prefix went carry over from one test to the next, so each multi-prefix test starts at a low rate that brings them to the workload's steady state.
+
+5. The failure test behind the router needs no scaling (KEDA holds two replicas, and the Deployment replaces the lost pod). Apply the probe with the router, both replicas and its own label, then terminate a node as in [Failure test](#failure-test):
+
+   ```bash
+   kubectl -n serving delete job failure-probe --ignore-not-found
+   sed -e 's/value: awq-kv-fp8$/value: awq-kv-fp8-x2-router/' \
+       -e 's/value: "1"/value: "2"/' \
+       -e 's/value: service$/value: router/' \
+     serving/jobs/failure-probe.yaml | kubectl apply -f -
+   ```
+
+The EPP's own metrics (`llm_d_epp_*`, scraped through the chart's ServiceMonitor) include how often the prefix filter kept a request on its cached replica and how often load made it let go. Before the branch merges, remove the pause.
 
 ## Failure test
 

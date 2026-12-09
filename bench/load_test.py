@@ -35,10 +35,28 @@ the CSVs have no workload column, and prompt_tokens shows the longer prompts.
 --engine sglang (the SGLang stretch) sends the same requests to the sglang Service and
 prices the node SGLang runs on. The default, vllm, is unchanged. The CSVs have no engine
 column either, so the config label names it (sglang-awq-kv-fp8).
+
+--workload multi-prefix (the llm-d router stretch) puts one of --prefixes distinct
+~1,000-token blocks in front of each prompt, picked at random from the sample's seed, like
+a service with many system prompts. Block i comes from seed PREFIX_SEED + i, so block 0 is
+the shared-prefix block and --prefixes 1 sends exactly the shared-prefix prompts. Label
+runs <config>@multi-prefix for the default 8 blocks, <config>@multi-prefix-<N> otherwise.
+To send the requests through the llm-d router instead of the Service, pass its --base-url.
+
+The price is that of every node the engine's pods run on, summed, read once at the start:
+two replicas on two g6.xlarge nodes record "2x g6.xlarge" and both nodes' price. Before
+the router stretch it priced only the first pod's node.
+
+--routing-stats (the router stretch) reads per-replica counters from Prometheus before the
+first level and after each one, waiting --scrape-wait-s for a scrape: requests finished,
+and prompt tokens looked up in and served from vLLM's prefix cache. It prints one ROUTING
+line per level, in bench/routing.csv's column order. The counts cover every request of the
+level, the SLO test's warm-up arrivals included.
 """
 
 import argparse
 import asyncio
+import collections
 import csv
 import io
 import itertools
@@ -72,6 +90,17 @@ MIXED_COLUMNS = [
     "long_requests", "ttft_p95_short_ms", "ttft_p95_long_ms", "itl_p50_ms", "itl_p99_ms",
     "itl_max_ms",
 ]
+# --routing-stats only (bench/routing.csv): one row per sweep level or SLO-test rate.
+# The *_by_replica columns list the replicas in pod-name order, separated by "|".
+ROUTING_COLUMNS = [
+    "timestamp_utc", "config", "model", "test", "level", "delivered_per_s", "replicas",
+    "requests_by_replica", "busiest_share", "prompt_tokens_queried", "prompt_tokens_hit",
+    "prefix_hit_rate", "hit_rate_by_replica",
+]
+# A Deployment's pods are named <deployment>-<replicaset hash>-<pod hash>. Matching that
+# shape keeps other pods whose names start with the engine's out of the price and the
+# routing counters.
+ENGINE_POD = "{engine}-[a-z0-9]+-[a-z0-9]+"
 
 WORDS = (
     "time year people way day man thing woman life child world school state family "
@@ -96,12 +125,13 @@ def make_prompts(count: int, words: int, seed: int) -> list[str]:
 
 
 # The shared-prefix workload's block has its own seed, so it's the same in every run and
-# independent of the per-request text.
+# independent of the per-request text. The multi-prefix workload's block i uses
+# PREFIX_SEED + i, so its block 0 is this one.
 PREFIX_SEED = 1234
 
 
-def make_shared_prefix(words: int) -> str:
-    rng = random.Random(PREFIX_SEED)
+def make_shared_prefix(words: int, index: int = 0) -> str:
+    rng = random.Random(PREFIX_SEED + index)
     return "Reference notes: " + " ".join(rng.choice(WORDS) for _ in range(words)) + "\n\n"
 
 
@@ -118,6 +148,12 @@ def build_prompts(count: int, args, seed: int) -> list[str]:
     if args.workload == "shared-prefix":
         prefix = make_shared_prefix(args.prefix_words)
         prompts = [prefix + p for p in prompts]
+    elif args.workload == "multi-prefix":
+        # Each request's block from the sample's own seed: every run of a sample sends the
+        # same blocks in the same places, whichever path it goes through.
+        prefixes = [make_shared_prefix(args.prefix_words, i) for i in range(args.prefixes)]
+        rng = random.Random(seed + 70_000)
+        prompts = [prefixes[rng.randrange(args.prefixes)] + p for p in prompts]
     elif args.workload == "mixed":
         # Long prompts from their own seed, swapped in at fixed positions, so every run
         # sends the same ones in the same places.
@@ -141,18 +177,101 @@ def prometheus(url: str, query: str) -> list[dict]:
 
 
 def gpu_node_price(url: str, engine: str) -> tuple[str, str, float | None]:
-    """(instance type, capacity type, $/hour) of the node the engine runs on, from OpenCost."""
+    """(instance type, capacity type, $/hour) of the nodes the engine's pods run on, from
+    OpenCost. Several nodes are summed: two g6.xlarge are "2x g6.xlarge" at both prices."""
     try:
         # Only pods on a node: a replica KEDA added that's still Pending has node="".
-        pods = prometheus(url, f'kube_pod_info{{namespace="serving", pod=~"{engine}-.*", node!=""}}')
-        node = pods[0]["metric"]["node"]
-        cost = prometheus(url, f'node_total_hourly_cost{{node="{node}"}}')[0]
-        spot = prometheus(url, f'kubecost_node_is_spot{{node="{node}"}}')
-        capacity = "spot" if spot and float(spot[0]["value"][1]) == 1 else "on-demand"
-        return cost["metric"].get("instance_type", "unknown"), capacity, float(cost["value"][1])
+        pod = ENGINE_POD.format(engine=engine)
+        pods = prometheus(url, f'kube_pod_info{{namespace="serving", pod=~"{pod}", node!=""}}')
+        nodes = sorted({p["metric"]["node"] for p in pods})
+        if not nodes:
+            raise LookupError(f"no {engine} pod on a node")
+        types, capacities, usd_per_hour = [], set(), 0.0
+        for node in nodes:
+            cost = prometheus(url, f'node_total_hourly_cost{{node="{node}"}}')[0]
+            spot = prometheus(url, f'kubecost_node_is_spot{{node="{node}"}}')
+            capacities.add("spot" if spot and float(spot[0]["value"][1]) == 1 else "on-demand")
+            types.append(cost["metric"].get("instance_type", "unknown"))
+            usd_per_hour += float(cost["value"][1])
+        counts = collections.Counter(types)
+        instance_type = "+".join(f"{n}x {t}" if n > 1 else t for t, n in sorted(counts.items()))
+        return instance_type, "+".join(sorted(capacities)), usd_per_hour
     except Exception as error:  # noqa: BLE001 - cost is optional; latency results still count
         print(f"warning: no node price from Prometheus ({error}); cost left blank", file=sys.stderr)
         return "unknown", "unknown", None
+
+
+# --routing-stats: vLLM's counters, per pod.
+COUNTERS = {
+    "requests": "vllm:request_success_total",
+    "queried": "vllm:prefix_cache_queries_total",
+    "hit": "vllm:prefix_cache_hits_total",
+}
+
+
+def read_counters(url: str) -> dict[str, dict[str, float]]:
+    """{pod: {counter: total}} for the vLLM pods, as Prometheus last scraped them."""
+    totals: dict[str, dict[str, float]] = {}
+    pod = ENGINE_POD.format(engine="vllm")
+    for key, metric in COUNTERS.items():
+        for series in prometheus(url, f'sum by (pod) ({metric}{{namespace="serving", pod=~"{pod}"}})'):
+            totals.setdefault(series["metric"]["pod"], {})[key] = float(series["value"][1])
+    return totals
+
+
+async def snapshot(args) -> dict[str, dict[str, float]] | None:
+    """Counters once Prometheus has scraped the requests just finished (every 15 s), or
+    None if it can't be read: the level's ROUTING line is then skipped, not the test."""
+    await asyncio.sleep(args.scrape_wait_s)
+    try:
+        return read_counters(args.prometheus)
+    except Exception as error:  # noqa: BLE001 - routing stats are optional
+        print(f"warning: no routing counters from Prometheus ({error})", file=sys.stderr)
+        return None
+
+
+def routing_row(args, model, test, level, delivered, before, after) -> dict:
+    """What each replica served between two snapshots, and how much of the prompts its
+    prefix cache held. A pod whose counters went down restarted: its numbers are unknown."""
+    per_pod = {}
+    for pod in sorted(after):
+        delta = {k: after[pod].get(k, 0.0) - before.get(pod, {}).get(k, 0.0) for k in COUNTERS}
+        per_pod[pod] = delta if min(delta.values()) >= 0 else None
+        if per_pod[pod] is None:
+            print(f"warning: {pod}'s counters went down (restart?); left out", file=sys.stderr)
+    known = [d for d in per_pod.values() if d is not None]
+    requests = sum(d["requests"] for d in known)
+    queried = sum(d["queried"] for d in known)
+    hit = sum(d["hit"] for d in known)
+    return {
+        "timestamp_utc": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
+        "config": args.config,
+        "model": model,
+        "test": test,
+        "level": level,
+        "delivered_per_s": round(delivered, 3),
+        "replicas": len(per_pod),
+        "requests_by_replica": "|".join("?" if d is None else str(round(d["requests"])) for d in per_pod.values()),
+        "busiest_share": (
+            round(max(d["requests"] for d in known) / requests, 3)
+            if requests and len(known) == len(per_pod) else None
+        ),
+        "prompt_tokens_queried": round(queried),
+        "prompt_tokens_hit": round(hit),
+        "prefix_hit_rate": round(hit / queried, 3) if queried else None,
+        "hit_rate_by_replica": "|".join(
+            f"{d['hit'] / d['queried']:.3f}" if d and d["queried"] else "" for d in per_pod.values()
+        ),
+    }
+
+
+def print_routing(row: dict) -> None:
+    print(f"  {row['replicas']} replicas: requests {row['requests_by_replica']} (busiest "
+          f"{row['busiest_share']}), prefix cache hit {row['prefix_hit_rate']} "
+          f"({row['hit_rate_by_replica']})", flush=True)
+    line = io.StringIO()
+    csv.DictWriter(line, fieldnames=ROUTING_COLUMNS, lineterminator="").writerow(row)
+    print(f"ROUTING,{line.getvalue()}", flush=True)
 
 
 async def one_request(client: AsyncOpenAI, model: str, prompt: str, output_tokens: int):
@@ -308,7 +427,7 @@ def print_mixed(row: dict) -> None:
     print(f"MIXED,{line.getvalue()}", flush=True)
 
 
-async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -> None:
+async def slo_test(client, model, args, instance_type, capacity, usd_per_hour, counters) -> None:
     for rate in (float(r) for r in args.rates.split(",")):
         count = max(20, round(rate * args.duration_s))
         seed = args.seed + 10_000 + round(rate * 100)
@@ -350,6 +469,11 @@ async def slo_test(client, model, args, instance_type, capacity, usd_per_hour) -
         print(f"SLO,{line.getvalue()}", flush=True)
         if args.workload == "mixed":
             print_mixed(mixed_row(args, model, "slo", rate, delivered, indexed))
+        if args.routing_stats:
+            after = await snapshot(args)
+            if counters is not None and after is not None:
+                print_routing(routing_row(args, model, "slo", rate, delivered, counters, after))
+            counters = after
         if p95 is None or p95 > args.stop_ttft_ms:
             print(f"stopping: TTFT p95 is past {args.stop_ttft_ms:.0f} ms", flush=True)
             break
@@ -360,7 +484,8 @@ async def main() -> int:
     # The SGLang stretch added sglang; both Services listen on port 8000.
     parser.add_argument("--engine", choices=["vllm", "sglang"], default="vllm",
                         help="engine under test: its Service, and the node priced")
-    parser.add_argument("--base-url", help="default: http://<engine>.serving:8000/v1")
+    parser.add_argument("--base-url", help="default: http://<engine>.serving:8000/v1; the llm-d "
+                                           "router: http://llm-d-router-epp.serving:8081/v1")
     parser.add_argument("--model", help="served model name; default: the one the engine serves")
     parser.add_argument("--config", default="baseline", help="label for this run, e.g. baseline-bf16")
     # 32 joined in weekend 4: BF16's KV-cache wall (~29 requests) sits between 16 and 64.
@@ -369,11 +494,15 @@ async def main() -> int:
     # 390 words measured 394 prompt tokens with Qwen3's tokenizer. Keep it fixed: the
     # baseline in bench/results.csv used it.
     parser.add_argument("--prompt-words", type=int, default=390, help="about 400 prompt tokens")
-    parser.add_argument("--workload", choices=["random", "shared-prefix", "mixed"], default="random",
+    parser.add_argument("--workload", choices=["random", "shared-prefix", "mixed", "multi-prefix"],
+                        default="random",
                         help="random: no shared prefixes (every baseline run); shared-prefix: "
                              "the same --prefix-words block before every prompt; mixed: every "
-                             "10th prompt --long-words long")
-    parser.add_argument("--prefix-words", type=int, default=1000, help="shared-prefix: about 1,000 tokens")
+                             "10th prompt --long-words long; multi-prefix: one of --prefixes "
+                             "blocks before each prompt")
+    parser.add_argument("--prefix-words", type=int, default=1000,
+                        help="shared-prefix and multi-prefix: about 1,000 tokens")
+    parser.add_argument("--prefixes", type=int, default=8, help="multi-prefix: how many distinct blocks")
     parser.add_argument("--long-words", type=int, default=6000, help="mixed: about 6,000 tokens")
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
@@ -385,7 +514,16 @@ async def main() -> int:
     parser.add_argument("--slo-ttft-ms", type=float, default=2000, help="SLO: TTFT p95 limit (AGENTS.md)")
     parser.add_argument("--slo-tpot-ms", type=float, default=100, help="SLO: TPOT p50 limit (AGENTS.md)")
     parser.add_argument("--stop-ttft-ms", type=float, default=10000, help="SLO test: stop once TTFT p95 passes this")
+    # Router stretch. Off by default: it adds --scrape-wait-s after every level.
+    parser.add_argument("--routing-stats", action="store_true",
+                        help="per level: requests and prefix-cache hits on each vLLM replica")
+    parser.add_argument("--scrape-wait-s", type=float, default=30,
+                        help="routing stats: wait this long for Prometheus (scrapes vLLM every 15 s)")
     args = parser.parse_args()
+    if args.routing_stats and args.engine != "vllm":
+        parser.error("--routing-stats reads vLLM's counters; SGLang's have other names")
+    if args.prefixes < 1:
+        parser.error("--prefixes must be at least 1")
 
     api_key = os.environ.get("VLLM_API_KEY")
     if not api_key:
@@ -397,14 +535,17 @@ async def main() -> int:
     # model column records what actually ran.
     model = args.model or (await client.models.list()).data[0].id
     instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus, args.engine)
-    print(f"target {base_url}, model {model}, node {instance_type} ({capacity}), "
-          f"${usd_per_hour}/h, workload {args.workload}", flush=True)
+    workload = f"{args.workload} ({args.prefixes} blocks)" if args.workload == "multi-prefix" else args.workload
+    print(f"target {base_url}, model {model}, nodes {instance_type} ({capacity}), "
+          f"${usd_per_hour}/h, workload {workload}", flush=True)
 
     print("warming up", flush=True)
     await run_level(client, model, build_prompts(2, args, seed=0), 2, 16)
+    # After the warm-up, so its requests aren't counted in the first level.
+    counters = await snapshot(args) if args.routing_stats else None
 
     if args.rates:
-        await slo_test(client, model, args, instance_type, capacity, usd_per_hour)
+        await slo_test(client, model, args, instance_type, capacity, usd_per_hour, counters)
         return 0
 
     for concurrency in (int(c) for c in args.concurrency.split(",")):
@@ -436,6 +577,11 @@ async def main() -> int:
         print(f"RESULT,{line.getvalue()}", flush=True)
         if args.workload == "mixed":
             print_mixed(mixed_row(args, model, "sweep", concurrency, stats["requests_per_s"], indexed))
+        if args.routing_stats:
+            after = await snapshot(args)
+            if counters is not None and after is not None:
+                print_routing(routing_row(args, model, "sweep", concurrency, stats["requests_per_s"], counters, after))
+            counters = after
     return 0
 
 

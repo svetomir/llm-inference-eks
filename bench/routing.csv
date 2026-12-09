@@ -1,0 +1,1 @@
+timestamp_utc,config,model,test,level,delivered_per_s,replicas,requests_by_replica,busiest_share,prompt_tokens_queried,prompt_tokens_hit,prefix_hit_rate,hit_rate_by_replica
