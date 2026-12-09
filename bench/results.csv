@@ -53,3 +53,8 @@ timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,concurrency,
 2026-12-09T13:55:38Z,sglang-awq-kv-fp8-mixed-chunk,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,16,32,0,394,8192,17.0,1.884,482.4,2118,2165,24.9,0.463
 2026-12-09T13:56:02Z,sglang-awq-kv-fp8-mixed-chunk,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,32,64,0,394,16384,24.0,2.664,682.0,3015,4444,35.1,0.328
 2026-12-09T13:56:41Z,sglang-awq-kv-fp8-mixed-chunk,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,64,128,0,394,32768,38.9,3.288,841.7,4312,8782,58.8,0.266
+2026-12-09T14:22:11Z,sglang-awq-kv-fp8-mixed-chunk-graph128,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1,10,0,394,2560,54.0,0.185,47.4,129,187,20.7,4.716
+2026-12-09T14:22:28Z,sglang-awq-kv-fp8-mixed-chunk-graph128,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,4,10,0,394,2560,17.7,0.564,144.4,540,548,21.6,1.548
+2026-12-09T14:22:45Z,sglang-awq-kv-fp8-mixed-chunk-graph128,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,16,32,0,394,8192,16.9,1.899,486.2,1827,2136,25.6,0.46
+2026-12-09T14:23:09Z,sglang-awq-kv-fp8-mixed-chunk-graph128,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,32,64,0,394,16384,24.0,2.665,682.2,3006,4455,35.0,0.328
+2026-12-09T14:23:48Z,sglang-awq-kv-fp8-mixed-chunk-graph128,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,64,128,0,394,32768,38.6,3.313,848.1,4315,8783,58.1,0.264
