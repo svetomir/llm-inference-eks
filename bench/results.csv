@@ -38,3 +38,8 @@ timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,concurrency,
 2026-12-06T12:36:35Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,16,32,0,1398,8192,28.7,1.116,285.8,2475,6632,46.9,0.782
 2026-12-06T12:37:23Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,32,64,0,1398,16384,47.5,1.348,345.2,2613,13184,82.6,0.648
 2026-12-06T12:38:51Z,awq-kv-fp8-no-prefix-cache@shared-prefix,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,64,128,0,1398,32768,87.6,1.461,374.1,2788,26664,156.6,0.598
+2026-12-09T10:10:08Z,awq-kv-fp8-ab,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,1,10,0,394,2560,55.0,0.182,46.6,124,127,21.1,4.797
+2026-12-09T10:10:25Z,awq-kv-fp8-ab,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,4,10,0,394,2560,17.7,0.565,144.5,478,484,21.7,1.547
+2026-12-09T10:10:41Z,awq-kv-fp8-ab,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,16,32,0,394,8192,16.1,1.987,508.7,1275,1843,26.5,0.439
+2026-12-09T10:11:03Z,awq-kv-fp8-ab,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,32,64,0,394,16384,22.0,2.908,744.3,1765,3728,35.8,0.3
+2026-12-09T10:11:39Z,awq-kv-fp8-ab,qwen3-8b-awq,g6.xlarge,on-demand,0.8047993476600648,64,128,0,394,32768,35.2,3.638,931.4,1871,7398,60.8,0.24
