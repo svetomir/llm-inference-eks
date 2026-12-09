@@ -104,11 +104,18 @@ spec:
             - $(SGLANG_API_KEY)
             # Prometheus metrics on /metrics (sglang:* names), off by default.
             - --enable-metrics
-            # TUNED RUN (sglang-awq-kv-fp8-mixed-chunk), kept only if it beats the default.
             # Puts new requests' prefill into the decode batch, as vLLM does. By default,
             # each arrival's prefill runs as a step of its own and pauses every running
-            # request: about 2.7 such steps a second at 3.45 requests/s.
+            # request: about 2.7 such steps a second at 3.45 requests/s. Measured on the
+            # same node (sglang-awq-kv-fp8-mixed-chunk): time per output token p50 at
+            # 3.34 to 3.45 requests/s fell 20 to 25%, and 3.45 went from failing to passing.
             - --enable-mixed-chunk
+            # TUNED RUN (sglang-awq-kv-fp8-mixed-chunk-graph128), kept only if it beats
+            # mixed chunks alone. On the L4, SGLang captures decode CUDA graphs only up to
+            # batch 48, and 50 to 98 requests ran at once at 3.45 requests/s, so every
+            # decode step ran without graphs.
+            - --cuda-graph-max-bs-decode
+            - "128"
           env:
             - name: SGLANG_API_KEY
               valueFrom:
