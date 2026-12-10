@@ -68,6 +68,14 @@ spec:
                 - type: core-metrics-extractor
                 # Remembers which replica it sent each prompt's blocks to (no KV events).
                 - type: approx-prefix-cache-producer
+                  # Auto-sizing reads vLLM's block count (2,592 blocks of 64 tokens) but
+                  # counts its own blocks in 4-byte pseudo-tokens. At this text's ~6.25
+                  # bytes per token, that covers only ~64% of what each replica caches:
+                  # on 128 prefixes, 12.5% of requests found their prefix forgotten
+                  # (docs/router.md). 165,888 tokens x 1.56 pseudo-tokens / 64 = ~4,050.
+                  parameters:
+                    autoTune: false
+                    lruCapacityPerServer: 4096
                 # Requests and uncached prompt tokens in flight, per replica.
                 - type: inflight-load-producer
                 - type: prefix-cache-affinity-filter
