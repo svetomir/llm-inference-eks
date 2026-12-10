@@ -110,7 +110,7 @@ About **$1.15 an hour** with one vLLM replica, at us-east-1 list prices (checked
 | Tailscale subnet router: t4g.micro | 0.008 |
 | **Total, one replica** | **about 1.15** |
 
-A second replica adds $0.805 an hour. The $ per 1M output tokens figures count the GPU node only; the rest, about $0.34 an hour, is the platform around it. Between sessions only `infra/bootstrap` stays: about 30 GiB of weights in S3, the 10 GB image in ECR and three secrets, about $3 a month.
+A second replica adds $0.805 an hour. The $ per 1M output tokens figures count the GPU node only; the rest, about $0.34 an hour, is the platform around it. Benchmark jobs run on an on-demand Graviton node, so a spot interruption can't end a test: about $0.10 an hour more than spot while a job runs. Between sessions only `infra/bootstrap` stays: about 30 GiB of weights in S3, the 10 GB image in ECR and three secrets, about $3 a month.
 
 ## How to run it
 

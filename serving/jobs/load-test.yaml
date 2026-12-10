@@ -14,14 +14,17 @@ spec:
   template:
     metadata:
       # Karpenter mustn't remove the node while the job runs: the log, and the rows
-      # in it, go with the node (one router run lost on 2026-12-10). A spot
-      # interruption still can; save the log as soon as the job ends.
+      # in it, go with the node. Save the log as soon as the job ends: a minute
+      # later Karpenter can remove the empty node.
       annotations:
         karpenter.sh/do-not-disrupt: "true"
     spec:
       restartPolicy: Never
       nodeSelector:
         pool: cpu
+        # On-demand, never spot: on 2026-12-10 AWS reclaimed the spot node under an SLO
+        # test and its last rate was lost. About $0.10 an hour more while a job runs.
+        karpenter.sh/capacity-type: on-demand
       containers:
         - name: load-test
           image: python:3.12-slim

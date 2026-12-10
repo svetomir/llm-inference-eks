@@ -63,7 +63,7 @@ State lives in an existing S3 bucket, one key per stack under `llm-inference-eks
 - The EKS API endpoint is private. kubectl reaches it over Tailscale, through the subnet router in `infra/cluster/tailscale.tf`. Never make the endpoint public to work around a broken route.
 - System nodes are Graviton (`t4g`, arm64). Anything that runs on them needs an arm64 or multi-arch image.
 - GPU nodes are g6.xlarge or g6.2xlarge (one NVIDIA L4), one GPU per vLLM replica. The GPU NodePool keeps hard `limits` on `cpu` and `nvidia.com/gpu`; never raise them or widen the sizes unless asked.
-- GPU nodes are on-demand only: AWS declined the G spot quota. CPU nodes use spot first, with on-demand fallback.
+- GPU nodes are on-demand only: AWS declined the G spot quota. CPU nodes use spot first, with on-demand fallback. The benchmark jobs (`serving/jobs/load-test.yaml`, `slo-test.yaml`, `failure-probe.yaml`) pin on-demand `cpu` nodes and carry `karpenter.sh/do-not-disrupt`, so neither a spot interruption nor consolidation ends a test and takes its log.
 
 ### Public repo hygiene
 
