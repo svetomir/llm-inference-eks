@@ -1,1 +1,11 @@
 timestamp_utc,config,model,test,level,delivered_per_s,replicas,requests_by_replica,busiest_share,prompt_tokens_queried,prompt_tokens_hit,prefix_hit_rate,hit_rate_by_replica
+2026-12-10T09:05:29Z,awq-kv-fp8-x2-service,qwen3-8b-awq,sweep,1,0.182,2,0|10,1.0,3940,0,0.0,|0.000
+2026-12-10T09:06:16Z,awq-kv-fp8-x2-service,qwen3-8b-awq,sweep,4,0.594,2,5|5,0.5,3940,0,0.0,0.000|0.000
+2026-12-10T09:07:00Z,awq-kv-fp8-x2-service,qwen3-8b-awq,sweep,16,2.274,2,12|20,0.625,12608,0,0.0,0.000|0.000
+2026-12-10T09:07:48Z,awq-kv-fp8-x2-service,qwen3-8b-awq,sweep,32,3.469,2,42|22,0.656,25216,0,0.0,0.000|0.000
+2026-12-10T09:08:40Z,awq-kv-fp8-x2-service,qwen3-8b-awq,sweep,64,5.768,2,64|64,0.5,50432,0,0.0,0.000|0.000
+2026-12-10T09:20:59Z,awq-kv-fp8-x2-router,qwen3-8b-awq,sweep,1,0.183,2,5|5,0.5,3940,1920,0.487,0.000|0.975
+2026-12-10T09:21:46Z,awq-kv-fp8-x2-router,qwen3-8b-awq,sweep,4,0.608,2,5|5,0.5,3940,3072,0.78,0.780|0.780
+2026-12-10T09:22:29Z,awq-kv-fp8-x2-router,qwen3-8b-awq,sweep,16,2.485,2,15|17,0.531,12608,4224,0.335,0.195|0.459
+2026-12-10T09:23:14Z,awq-kv-fp8-x2-router,qwen3-8b-awq,sweep,32,4.132,2,32|32,0.5,25216,8448,0.335,0.487|0.183
+2026-12-10T09:24:03Z,awq-kv-fp8-x2-router,qwen3-8b-awq,sweep,64,6.907,2,64|64,0.5,50432,26112,0.518,0.518|0.518

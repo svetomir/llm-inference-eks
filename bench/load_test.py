@@ -47,6 +47,11 @@ The price is that of every node the engine's pods run on, summed, read once at t
 two replicas on two g6.xlarge nodes record "2x g6.xlarge" and both nodes' price. Before
 the router stretch it priced only the first pod's node.
 
+--prompt-set N (the router stretch) draws other words for the same prompt lengths, arrival
+times and multi-prefix blocks. vLLM's prefix cache keeps a run's prompts, so a second run
+of the same sample on the same pods found most of them cached; give each run on the same
+pods its own set. Set 0, the default, sends exactly the prompts of every earlier run.
+
 --routing-stats (the router stretch) reads per-replica counters from Prometheus before the
 first level and after each one, waiting --scrape-wait-s for a scrape: requests finished,
 and prompt tokens looked up in and served from vLLM's prefix cache. It prints one ROUTING
@@ -142,9 +147,17 @@ def is_long(args, index: int) -> bool:
     return args.workload == "mixed" and index % LONG_EVERY == LONG_EVERY - 1
 
 
+# --prompt-set N shifts the seed of the prompts' words by this much per set, past every
+# other seed used here, so each set's prompts are new to vLLM's prefix cache.
+PROMPT_SET_STRIDE = 1_000_000
+
+
 def build_prompts(count: int, args, seed: int) -> list[str]:
-    """The workload's prompts; for the default workload, exactly make_prompts'."""
-    prompts = make_prompts(count, args.prompt_words, seed=seed)
+    """The workload's prompts; for the default workload and prompt set 0, exactly
+    make_prompts'. The prompt set changes the words, never the arrival times (run_rate
+    seeds those) or which block a multi-prefix request gets."""
+    words_seed = seed + PROMPT_SET_STRIDE * args.prompt_set
+    prompts = make_prompts(count, args.prompt_words, seed=words_seed)
     if args.workload == "shared-prefix":
         prefix = make_shared_prefix(args.prefix_words)
         prompts = [prefix + p for p in prompts]
@@ -157,7 +170,7 @@ def build_prompts(count: int, args, seed: int) -> list[str]:
     elif args.workload == "mixed":
         # Long prompts from their own seed, swapped in at fixed positions, so every run
         # sends the same ones in the same places.
-        long_prompts = make_prompts(count // LONG_EVERY + 1, args.long_words, seed=seed + 50_000)
+        long_prompts = make_prompts(count // LONG_EVERY + 1, args.long_words, seed=words_seed + 50_000)
         prompts = [long_prompts[i // LONG_EVERY] if is_long(args, i) else p for i, p in enumerate(prompts)]
     return prompts
 
@@ -506,6 +519,10 @@ async def main() -> int:
     parser.add_argument("--long-words", type=int, default=6000, help="mixed: about 6,000 tokens")
     parser.add_argument("--output-tokens", type=int, default=256)
     parser.add_argument("--seed", type=int, default=42)
+    # Router stretch: vLLM's prefix cache keeps a run's prompts, so a second run of the same
+    # sample on the same pods finds them cached. 0 is every earlier run's prompts.
+    parser.add_argument("--prompt-set", type=int, default=0,
+                        help="other words, same lengths and arrivals: one per run on the same pods")
     parser.add_argument("--prometheus", default="http://kps-prometheus.monitoring:9090")
     # SLO test (open loop). Added in weekend 4; the concurrency sweep above is unchanged.
     parser.add_argument("--rates", help="run the SLO test at these arrival rates (requests/s), e.g. 0.5,1,1.5")
@@ -537,7 +554,7 @@ async def main() -> int:
     instance_type, capacity, usd_per_hour = gpu_node_price(args.prometheus, args.engine)
     workload = f"{args.workload} ({args.prefixes} blocks)" if args.workload == "multi-prefix" else args.workload
     print(f"target {base_url}, model {model}, nodes {instance_type} ({capacity}), "
-          f"${usd_per_hour}/h, workload {workload}", flush=True)
+          f"${usd_per_hour}/h, workload {workload}, prompt set {args.prompt_set}", flush=True)
 
     print("warming up", flush=True)
     await run_level(client, model, build_prompts(2, args, seed=0), 2, 16)

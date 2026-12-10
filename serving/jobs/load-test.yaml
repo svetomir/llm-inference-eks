@@ -29,6 +29,10 @@ spec:
             # multi-prefix only: how many distinct blocks.
             - name: PREFIXES
               value: "8"
+            # Another number for each run on the same running pods: vLLM's prefix cache
+            # keeps a run's prompts (bench/load_test.py --prompt-set). 0: every past run's.
+            - name: PROMPT_SET
+              value: "0"
             # vllm, or sglang for the SGLang stretch (bench/load_test.py --engine).
             - name: ENGINE
               value: vllm
@@ -61,7 +65,7 @@ spec:
                 extra+=(--routing-stats)
               fi
               python /bench/load_test.py --config "$CONFIG" --workload "$WORKLOAD" \
-                --prefixes "$PREFIXES" --engine "$ENGINE" "${extra[@]}"
+                --prefixes "$PREFIXES" --prompt-set "$PROMPT_SET" --engine "$ENGINE" "${extra[@]}"
           resources:
             requests:
               cpu: "2"

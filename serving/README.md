@@ -231,13 +231,14 @@ A comparison needs both replicas up for the whole session, on the same two nodes
    uv run bench/smoke_test.py
    ```
 
-4. Run every test twice, through the Service and then through the router, swapping `TARGET` as well as the label. For example, the SLO test at two replicas' rates:
+4. Run every test twice, through the Service and then through the router, swapping `TARGET` as well as the label. Give every run its own `PROMPT_SET` (1, 2, 3 and so on): vLLM's prefix cache keeps each run's prompts, and the next run of the same sample would find them cached. For example, the SLO test at two replicas' rates:
 
    ```bash
    c=awq-kv-fp8-x2-router
    kubectl -n serving delete job slo-test --ignore-not-found
    sed -e "s/value: baseline-bf16/value: $c/" \
        -e 's/value: service$/value: router/' \
+       -e 's/value: "0"$/value: "3"/' \
        -e 's/value: "0.5,0.75.*"/value: "5,6,6.5,7,7.5,8"/' \
      serving/jobs/slo-test.yaml | kubectl apply -f -
    ```
@@ -249,6 +250,7 @@ A comparison needs both replicas up for the whole session, on the same two nodes
    sed -e "s/value: baseline-bf16/value: $c/" \
        -e 's/value: random/value: multi-prefix/' \
        -e 's/value: "8"/value: "128"/' \
+       -e 's/value: "0"$/value: "6"/' \
        -e 's/value: "0.5,0.75.*"/value: "3,4,4.5,5,5.5,6,6.5"/' \
      serving/jobs/slo-test.yaml | kubectl apply -f -
    ```
