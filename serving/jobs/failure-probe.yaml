@@ -1,8 +1,8 @@
 # Runs bench/failure_probe.py against vLLM from inside the cluster while a GPU node is
 # terminated (serving/README.md, "Failure test"): one request per second for 15 minutes
-# through the vllm Service, logging each one's outcome. Applied by hand, from the same
-# ConfigMap as load-test.yaml, which must hold both scripts. Runs on a cpu node, never
-# on the GPU node being terminated.
+# through the vllm Service (or the llm-d router, with TARGET), logging each one's
+# outcome. Applied by hand, from the same ConfigMap as load-test.yaml, which must hold
+# both scripts. Runs on a cpu node, never on the GPU node being terminated.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -12,6 +12,12 @@ spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
   template:
+    metadata:
+      # Karpenter mustn't remove the node while the job runs: the log, and the rows
+      # in it, go with the node (one router run lost on 2026-12-10). A spot
+      # interruption still can; save the log as soon as the job ends.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
     spec:
       restartPolicy: Never
       nodeSelector:
@@ -25,6 +31,10 @@ spec:
             # vLLM replicas during the test: set with `kubectl scale` before applying.
             - name: REPLICAS
               value: "1"
+            # service: the vllm Service. router: the llm-d router in front of vLLM
+            # (router stretch, platform/apps/templates/serving-router.yaml).
+            - name: TARGET
+              value: service
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -34,7 +44,11 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
-              python /bench/failure_probe.py --config "$CONFIG" --replicas "$REPLICAS"
+              extra=()
+              if [ "$TARGET" = router ]; then
+                extra+=(--base-url http://llm-d-router-epp.serving:8081/v1)
+              fi
+              python /bench/failure_probe.py --config "$CONFIG" --replicas "$REPLICAS" "${extra[@]}"
           resources:
             requests:
               cpu: "1"

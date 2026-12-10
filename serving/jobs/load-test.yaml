@@ -1,7 +1,7 @@
-# Runs bench/load_test.py against vLLM (or SGLang, with ENGINE) from inside the cluster,
-# so laptop and Tailscale latency stay out of the numbers. Applied by hand
-# (serving/README.md): the script comes from a ConfigMap created from
-# bench/load_test.py, so the repo file is the only copy.
+# Runs bench/load_test.py against vLLM (or SGLang, with ENGINE; through the llm-d router,
+# with TARGET) from inside the cluster, so laptop and Tailscale latency stay out of the
+# numbers. Applied by hand (serving/README.md): the script comes from a ConfigMap created
+# from bench/load_test.py, so the repo file is the only copy.
 # Runs on a Graviton node from the cpu NodePool, off the GPU node.
 apiVersion: batch/v1
 kind: Job
@@ -12,6 +12,12 @@ spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
   template:
+    metadata:
+      # Karpenter mustn't remove the node while the job runs: the log, and the rows
+      # in it, go with the node (one router run lost on 2026-12-10). A spot
+      # interruption still can; save the log as soon as the job ends.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
     spec:
       restartPolicy: Never
       nodeSelector:
@@ -22,12 +28,31 @@ spec:
           env:
             - name: CONFIG
               value: baseline-bf16
-            # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
+            # random (every baseline run), shared-prefix, mixed or multi-prefix
+            # (bench/load_test.py --workload).
             - name: WORKLOAD
               value: random
+            # multi-prefix only: how many distinct blocks.
+            - name: PREFIXES
+              value: "8"
+            # Another number for each run on the same running pods: vLLM's prefix cache
+            # keeps a run's prompts (bench/load_test.py --prompt-set). 0: every past run's.
+            - name: PROMPT_SET
+              value: "0"
             # vllm, or sglang for the SGLang stretch (bench/load_test.py --engine).
             - name: ENGINE
               value: vllm
+            # service: the engine's Service. router: the llm-d router in front of vLLM
+            # (router stretch, platform/apps/templates/serving-router.yaml).
+            - name: TARGET
+              value: service
+            # Empty: the model the endpoint lists.
+            - name: MODEL
+              value: ""
+            # "1": after each level, the requests and prefix-cache hits on each vLLM replica
+            # (bench/routing.csv). Adds 30 s per level; ignored for SGLang.
+            - name: ROUTING_STATS
+              value: "1"
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -37,8 +62,16 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
+              extra=()
+              if [ "$TARGET" = router ]; then
+                extra+=(--base-url http://llm-d-router-epp.serving:8081/v1)
+              fi
+              if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
+              if [ "$ROUTING_STATS" = 1 ] && [ "$ENGINE" = vllm ]; then
+                extra+=(--routing-stats)
+              fi
               python /bench/load_test.py --config "$CONFIG" --workload "$WORKLOAD" \
-                --engine "$ENGINE"
+                --prefixes "$PREFIXES" --prompt-set "$PROMPT_SET" --engine "$ENGINE" "${extra[@]}"
           resources:
             requests:
               cpu: "2"

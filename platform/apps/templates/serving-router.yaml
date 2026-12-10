@@ -1,0 +1,123 @@
+# The llm-d router (llm-d-router v1.1.0) in standalone mode, for the router stretch
+# (docs/router.md): its Endpoint Picker (EPP) with Envoy as a sidecar in one pod, in front
+# of the vLLM pods. Envoy asks the EPP where each request goes (ext_proc) and sends it
+# there, so balancing is per request and prefix-aware. Clients reach it at
+# llm-d-router-epp.serving:8081; the plain vllm Service stays as it was.
+#
+# No Gateway API, no InferencePool and no service mesh: with inferencePool.create=false
+# the chart passes --endpoint-selector, and the EPP then watches pods by label and
+# starts no CRD reconcilers. The chart is an OCI Helm artifact on ghcr.io.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: serving-router
+  namespace: argocd
+  annotations:
+    # After the serving app (wave 3), whose vLLM pods it routes to.
+    argocd.argoproj.io/sync-wave: "4"
+spec:
+  project: default
+  source:
+    repoURL: oci://ghcr.io/llm-d/charts/llm-d-router-standalone
+    targetRevision: v1.1.0
+    path: .
+    helm:
+      # Names its objects: the Service is llm-d-router-epp.
+      releaseName: llm-d-router
+      valuesObject:
+        router:
+          inferencePool:
+            create: false
+          modelServers:
+            matchLabels:
+              app: vllm
+            targetPorts:
+              - number: 8000
+          epp:
+            # The chart defaults to the moving `main` tag, pulled on every start.
+            image:
+              tag: v1.1.0
+              pullPolicy: IfNotPresent
+            # Graviton spot, with Prometheus and the benchmark jobs; both images are
+            # multi-arch. Karpenter mustn't consolidate the node mid-test.
+            nodeSelector:
+              pool: cpu
+            podAnnotations:
+              karpenter.sh/do-not-disrupt: "true"
+            # The chart's defaults (8 CPU, 8 Gi) are sized for large fleets; this routes
+            # a few requests a second to two replicas.
+            resources:
+              requests:
+                cpu: "1"
+                memory: 1Gi
+              limits:
+                memory: 2Gi
+            pluginsConfigFile: prefix-aware.yaml
+            # llm-d's composition for decode-bound workloads: a prefix-affinity filter,
+            # then the replica with the fewest requests in flight among those left. This
+            # workload fails the SLO on time per output token first, so it's decode-bound.
+            # The filter's defaults are calibrated for Qwen3-32B on H100s; the values here
+            # come from this project's measurements (docs/router.md).
+            pluginsConfig:
+              apiVersion: llm-d.ai/v1
+              kind: EndpointPickerConfig
+              plugins:
+                # Scrape each vLLM pod's /metrics. The prefix producer sizes its index
+                # from vllm:cache_config_info (block size and count).
+                - type: metrics-data-source
+                - type: core-metrics-extractor
+                # Remembers which replica it sent each prompt's blocks to (no KV events).
+                - type: approx-prefix-cache-producer
+                  # Auto-sizing reads vLLM's block count (2,592 blocks of 64 tokens) but
+                  # counts its own blocks in 4-byte pseudo-tokens. At this text's ~6.25
+                  # bytes per token, that covers only ~64% of what each replica caches:
+                  # on 128 prefixes, 12.5% of requests found their prefix forgotten
+                  # (docs/router.md). 165,888 tokens x 1.56 pseudo-tokens / 64 = ~4,050.
+                  parameters:
+                    autoTune: false
+                    lruCapacityPerServer: 4096
+                # Requests and uncached prompt tokens in flight, per replica.
+                - type: inflight-load-producer
+                - type: prefix-cache-affinity-filter
+                  parameters:
+                    # A cached ~1,000-token prefix covers at most 0.686 of a
+                    # multi-prefix prompt as the router counts it (4-byte pseudo-tokens),
+                    # below the default threshold of 0.80.
+                    affinityThreshold: 0.6
+                    # Prefill speed on the L4: 1,398 tokens in 430 ms at concurrency 1,
+                    # caching off (docs/optimizations.md). Default: 15,928, for an H100.
+                    peakPrefillThroughput: 3300
+                    # Leave a replica the request's prefix is cached on only when its
+                    # estimated TTFT is 2 s (the SLO) worse. Default: 18 s.
+                    maxTTFTPenaltyMs: 2000
+                - type: active-request-scorer
+              schedulingProfiles:
+                - name: default
+                  plugins:
+                    - pluginRef: prefix-cache-affinity-filter
+                    - pluginRef: active-request-scorer
+          proxy:
+            # Envoy. The chart's defaults: 4 CPU, 8 Gi.
+            resources:
+              requests:
+                cpu: 500m
+                memory: 256Mi
+              limits:
+                memory: 512Mi
+          monitoring:
+            provider:
+              name: prometheusoperator
+            # A ServiceMonitor for the EPP's metrics (stickiness decisions, scheduling
+            # latency). Without auth, the chart needs no ClusterRole; the metrics are
+            # reachable only inside the cluster.
+            prometheus:
+              enabled: true
+              auth:
+                enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: serving
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

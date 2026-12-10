@@ -1,8 +1,9 @@
-# Runs bench/load_test.py's SLO test against vLLM (or SGLang, with ENGINE) from inside
-# the cluster: requests arrive at random (Poisson) at each rate in RATES, and each rate's
-# row records whether it meets the SLO in AGENTS.md. Applied by hand
-# (serving/README.md), from the same ConfigMap as load-test.yaml. Stops raising the rate
-# once TTFT p95 passes 10 s, so a run takes about 2.5 minutes per rate it reaches.
+# Runs bench/load_test.py's SLO test against vLLM (or SGLang, with ENGINE; through the
+# llm-d router, with TARGET) from inside the cluster: requests arrive at random (Poisson)
+# at each rate in RATES, and each rate's row records whether it meets the SLO in
+# AGENTS.md. Applied by hand (serving/README.md), from the same ConfigMap as
+# load-test.yaml. Stops raising the rate once TTFT p95 passes 10 s, so a run takes about
+# 3 minutes per rate it reaches (2.5, plus 30 s for the routing counters).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -12,6 +13,12 @@ spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
   template:
+    metadata:
+      # Karpenter mustn't remove the node while the job runs: the log, and the rows
+      # in it, go with the node (one router run lost on 2026-12-10). A spot
+      # interruption still can; save the log as soon as the job ends.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
     spec:
       restartPolicy: Never
       nodeSelector:
@@ -28,12 +35,31 @@ spec:
             # doesn't change the others' arrivals.
             - name: RATES
               value: "0.5,0.75,1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75"
-            # random (every baseline run) or shared-prefix (bench/load_test.py --workload).
+            # random (every baseline run), shared-prefix, mixed or multi-prefix
+            # (bench/load_test.py --workload).
             - name: WORKLOAD
               value: random
+            # multi-prefix only: how many distinct blocks.
+            - name: PREFIXES
+              value: "8"
+            # Another number for each run on the same running pods: vLLM's prefix cache
+            # keeps a run's prompts (bench/load_test.py --prompt-set). 0: every past run's.
+            - name: PROMPT_SET
+              value: "0"
             # vllm, or sglang for the SGLang stretch (bench/load_test.py --engine).
             - name: ENGINE
               value: vllm
+            # service: the engine's Service. router: the llm-d router in front of vLLM
+            # (router stretch, platform/apps/templates/serving-router.yaml).
+            - name: TARGET
+              value: service
+            # Empty: the model the endpoint lists.
+            - name: MODEL
+              value: ""
+            # "1": after each rate, the requests and prefix-cache hits on each vLLM replica
+            # (bench/routing.csv). Adds 30 s per rate; ignored for SGLang.
+            - name: ROUTING_STATS
+              value: "1"
             - name: VLLM_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -43,8 +69,16 @@ spec:
           args:
             - |
               pip install --quiet --no-cache-dir "openai>=1.50"
+              extra=()
+              if [ "$TARGET" = router ]; then
+                extra+=(--base-url http://llm-d-router-epp.serving:8081/v1)
+              fi
+              if [ -n "$MODEL" ]; then extra+=(--model "$MODEL"); fi
+              if [ "$ROUTING_STATS" = 1 ] && [ "$ENGINE" = vllm ]; then
+                extra+=(--routing-stats)
+              fi
               python /bench/load_test.py --config "$CONFIG" --rates "$RATES" --workload "$WORKLOAD" \
-                --engine "$ENGINE"
+                --prefixes "$PREFIXES" --prompt-set "$PROMPT_SET" --engine "$ENGINE" "${extra[@]}"
           resources:
             requests:
               cpu: "2"

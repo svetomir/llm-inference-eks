@@ -28,7 +28,7 @@ KEDA 2.21.1 scales vLLM between 1 and 2 replicas (the GPU NodePool's limit) on t
 
 - **Scaling on load can't absorb a burst shorter than the time to start a replica:** 6 minutes when AWS has capacity, 14 minutes here. It only helps load that keeps growing.
 - **Absorbing bursts takes capacity that's already running:** a spare replica (`minReplicaCount: 2`, another $0.80 an hour), or a lower target that adds one earlier, still minutes late.
-- **A replica that does join gets traffic only from new connections.** Clients that keep theirs open stay on the old replicas (`docs/failure-test.md`).
+- **A replica that does join gets traffic only from new connections.** Clients that keep theirs open stay on the old replicas (`docs/failure-test.md`). Behind the llm-d router, which picks a replica for each request, a new replica gets its share as soon as it's ready (`docs/router.md`).
 
 ## A second scale-out (2026-12-08)
 
