@@ -66,7 +66,7 @@ So with 8 prefixes both ways in should hit the cache equally, and the router can
 ## Method
 
 - **Same two nodes, same samples.** Two g6.xlarge on-demand nodes in one session, one replica each. For each workload, the Service's test runs first, then the router's, with the same seeded samples. Labels: `awq-kv-fp8-x2-service` and `awq-kv-fp8-x2-router`, with `@multi-prefix` and `@multi-prefix-128` for the workloads.
-- **KEDA paused at two replicas** for the session, so neither replica goes in a lull between tests.
+- **KEDA held at two replicas** for the session (`minReplicaCount: 2`), so neither replica goes in a lull between tests.
 - **Measured:** the concurrency sweep (random workload), the SLO test for each workload (random arrivals, judged on delivered load), and for every level the requests each replica served and the share of prompt tokens served from vLLM's prefix cache (`bench/routing.csv`, from vLLM's counters in Prometheus). Cost per 1M output tokens counts both GPU nodes; the router's pod adds about 1.5 vCPU of a spot Graviton node, which isn't priced.
 - **Warm caches.** vLLM's caches and the router's record of where each prefix went carry over between tests, so each multi-prefix test starts at a low rate that brings them to the workload's steady state.
 - **Noise.** The rates around each limit run twice more on both ways in: near-identical runs on one node differed by up to 15% at a single rate (`docs/sglang.md`).

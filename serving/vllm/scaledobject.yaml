@@ -12,14 +12,14 @@ kind: ScaledObject
 metadata:
   name: vllm
   namespace: serving
-  # SESSION ONLY (router stretch, docs/router.md): hold two replicas from bootstrap to
-  # teardown, so a lull can't drop one mid-comparison. Remove before merging.
-  annotations:
-    autoscaling.keda.sh/paused-replicas: "2"
 spec:
   scaleTargetRef:
     name: vllm
-  minReplicaCount: 1
+  # SESSION ONLY (router stretch, docs/router.md): 2, so KEDA holds two replicas from
+  # bootstrap to teardown and a lull can't drop one mid-comparison. Back to 1 before
+  # merging. Not KEDA's paused-replicas annotation: Argo CD reports a paused
+  # ScaledObject as Suspended, and the root app's sync waves stop behind it.
+  minReplicaCount: 2
   maxReplicaCount: 2
   pollingInterval: 15
   # Scaling down waits for 5 minutes of lower load (the HPA's default stabilization), so

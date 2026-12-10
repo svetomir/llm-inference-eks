@@ -215,15 +215,7 @@ The llm-d router runs in standalone mode: one pod on a `cpu` node, with the Endp
 
 A comparison needs both replicas up for the whole session, on the same two nodes for both ways in:
 
-1. On the session's branch, pause KEDA at two replicas in `vllm/scaledobject.yaml`:
-
-   ```yaml
-   metadata:
-     annotations:
-       autoscaling.keda.sh/paused-replicas: "2"
-   ```
-
-   KEDA then holds two from bootstrap to teardown, and can't drop one in a lull between tests. The GPU NodePool's limit of 2 already allows both.
+1. On the session's branch, set `minReplicaCount: 2` in `vllm/scaledobject.yaml`. With the maximum also at 2, KEDA holds two replicas from bootstrap to teardown, and can't drop one in a lull between tests. The GPU NodePool's limit of 2 already allows both. Don't use KEDA's `paused-replicas` annotation from bootstrap, as the SGLang swap does mid-session: Argo CD reports a paused ScaledObject as `Suspended`, the `serving` app with it, and the root app then never syncs the apps after it (monitoring, OpenCost, the router).
 2. Bootstrap with `REVISION=<branch>`. Two GPU nodes start. Check that both vLLM pods run on different nodes, and that the EPP found them and read their cache size:
 
    ```bash
@@ -263,7 +255,7 @@ A comparison needs both replicas up for the whole session, on the same two nodes
 
    Save the log and append its `SLO` and `ROUTING` lines as above. vLLM's prefix caches and the router's record of where each prefix went carry over from one test to the next, so each multi-prefix test starts at a low rate that brings them to the workload's steady state.
 
-5. The failure test behind the router needs no scaling (KEDA holds two replicas, and the Deployment replaces the lost pod). Apply the probe with the router, both replicas and its own label, then terminate a node as in [Failure test](#failure-test):
+5. The failure test behind the router needs no scaling (KEDA holds two replicas; the Deployment replaces the lost pod). Apply the probe with the router, both replicas and its own label, then terminate a node as in [Failure test](#failure-test):
 
    ```bash
    kubectl -n serving delete job failure-probe --ignore-not-found
@@ -273,7 +265,7 @@ A comparison needs both replicas up for the whole session, on the same two nodes
      serving/jobs/failure-probe.yaml | kubectl apply -f -
    ```
 
-The EPP's own metrics (`llm_d_epp_*`, scraped through the chart's ServiceMonitor) include how often the prefix filter kept a request on its cached replica and how often load made it let go. Before the branch merges, remove the pause.
+The EPP's own metrics (`llm_d_epp_*`, scraped through the chart's ServiceMonitor) include how often the prefix filter kept a request on its cached replica and how often load made it let go. Before the branch merges, set `minReplicaCount` back to 1.
 
 ## Failure test
 
