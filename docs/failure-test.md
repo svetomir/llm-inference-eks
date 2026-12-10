@@ -41,4 +41,13 @@ GPU nodes are on-demand only (AWS declined the G spot quota), so terminating the
 
 - **A second replica is what keeps the service up.** Karpenter's interruption handling only shortens the gap; it can't hide a cold start of 6 minutes. The price is a second GPU at $0.80 an hour, idle most of the time at this traffic. Scaling to zero (weekend 4's last step) is the opposite trade.
 - **Clients lose the requests in flight on a lost replica.** Retrying them belongs in the client or in a gateway in front of vLLM; the probe deliberately doesn't retry.
-- **A replica added later gets no traffic from clients that keep their connections open,** because the Service only balances new connections. Even balancing per request needs a layer-7 proxy or router in front of vLLM (such as the llm-d router, weekend 4's stretch), or clients that recycle their connections.
+- **A replica added later gets no traffic from clients that keep their connections open,** because the Service only balances new connections. Even balancing per request needs a layer-7 proxy or router in front of vLLM, or clients that recycle their connections. The llm-d router does it (below).
+
+## Two replicas behind the llm-d router (2026-12-10)
+
+The same test, with the probe sending through the llm-d router (`docs/router.md`) instead of the Service, on the router stretch's two nodes. The instance under one replica was terminated 5 min 30 s into the run.
+
+- **The same 3 of 900 requests failed (0.33%):** those streaming on the lost replica, sent in the 4 seconds before the kill. The router stopped sending to it at once.
+- **The replacement was ready 9 min 34 s after the kill,** 4 min 14 s of it waiting for a new node, and the router added it within a second. The probe had ended 4 seconds earlier, so a 2-minute top-up through the router followed: the replacement took 60 of the 120 requests.
+- **Clients keep their connections to the router's Envoy, which picks a replica for each request,** so a replica that joins later gets its share however long the clients' connections live. In the router's sweep, one connection's 10 requests split 5/5 across the replicas; through the Service, all 10 went to one.
+- **In-flight requests are still lost.** Retrying them is a client's or a gateway's job either way.

@@ -134,7 +134,7 @@ vLLM caches prompt prefixes by default, but the normal workload never shares one
 - **Caching makes the shared block nearly free to prefill.** At concurrency 1, TTFT falls from 430 to 142 ms, close to the normal workload's 130 ms for a 394-token prompt. Without it, every request prefills all 1,398 tokens at about 3,300 tokens/s.
 - **It fits 2.6× the load within the SLO, at 62% lower cost.** Without caching the server first misses on TTFT (p95 2.06 s at 1.29 requests/s), because prefill saturates the GPU. With it, it misses on time per output token (117 ms at 3.34).
 - **A cached prefix still costs decode time.** Each step reads every request's whole KV cache, so against the normal workload, time per output token at concurrency 64 rises from 62 to 73 ms, and the SLO limit falls from 3.45 to 2.44 requests/s.
-- **The win depends on traffic sharing prefixes:** one system prompt across a service, few-shot templates, multi-turn chats where each turn repeats the ones before. With two replicas, it also depends on requests reaching the replica that already holds their prefix, which is what a prefix-aware router (the llm-d stretch) is for.
+- **The win depends on traffic sharing prefixes:** one system prompt across a service, few-shot templates, multi-turn chats where each turn repeats the ones before. With two replicas, it also depends on requests reaching the replica that already holds their prefix, which is what a prefix-aware router is for: with 128 prefixes, too many for one replica's cache, the llm-d router fit 30% more load than a plain Service (`docs/router.md`).
 
 ## Chunked prefill (`@mixed` workload)
 

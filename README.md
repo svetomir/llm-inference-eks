@@ -34,6 +34,7 @@ Also measured on the best configuration:
 | SLO alerts on a live cluster | The latency alert fired at 3.69 requests/s; deleting both replicas left none ready for 2 min 14 s, which spent the hour's error budget and fired the availability alerts | [`slo.md`](docs/slo.md#on-a-live-cluster) |
 | SGLang v1.0 instead of vLLM, on the same node | With one flag changed (mixed chunked prefill), the same limit and cost as vLLM: 3.45 requests/s and $0.25, with GSM8K within chance. With its defaults, one rate step lower ($0.257). It starts about 4.5 minutes slower from no GPU node | [`sglang.md`](docs/sglang.md) |
 | Scale to zero (analysed, not run) | Saves money only on idle spells longer than about 12 minutes, and the first request then waits 6 to 14 minutes | [`autoscaling.md`](docs/autoscaling.md#scale-to-zero-analysed-not-run) |
+| The llm-d router against a plain Service, two replicas on the same two nodes | With 128 prompt prefixes, too many for one replica's cache: 30% more load within the SLO at 23% less per token ($0.364 against $0.473 per 1M); 43% and $0.332 with its prefix index sized for the text. With no shared prefix, or 8, the same limit and a lower TTFT p95. A replacement replica gets traffic as soon as it's ready | [`router.md`](docs/router.md) |
 
 ## Architecture
 
@@ -61,6 +62,7 @@ flowchart LR
         prom["Prometheus, Grafana"]
         opencost["OpenCost"]
         bench["Benchmark jobs"]
+        llmd["llm-d router<br/>Envoy, Endpoint Picker"]
       end
       subgraph gpu["gpu NodePool: g6, on-demand, one L4 per replica"]
         vllm["vLLM<br/>Qwen3-8B-AWQ, FP8 KV cache"]
@@ -77,7 +79,9 @@ flowchart LR
   keda -- "1 to 2 replicas" --> vllm
   s3 -- "weights, via the S3 endpoint" --> vllm
   ecr -- "image" --> vllm
-  bench -- "OpenAI API" --> vllm
+  bench -- "OpenAI API, via the Service" --> vllm
+  bench -. "or via the router" .-> llmd
+  llmd -- "each request, by prefix and load" --> vllm
   vllm -- "TTFT, tokens, KV cache" --> prom
   dcgm -- "GPU" --> prom
   opencost -- "$ per hour" --> prom
@@ -85,7 +89,7 @@ flowchart LR
 ```
 
 - **Delivery.** Terraform builds the AWS side; CI plans every pull request through a read-only role, and a human applies. Argo CD syncs everything inside the cluster from Git: Karpenter's NodePools, KEDA, the monitoring stack and vLLM. Secrets reach the cluster only through External Secrets, from Secrets Manager.
-- **Serving.** KEDA keeps one or two vLLM replicas, scaling on the requests they run; Karpenter launches a g6 node for each. At start, an init container copies the weights from S3 to the node's NVMe, through the VPC's S3 endpoint rather than the NAT gateway. The EKS API has no public endpoint: kubectl reaches it over Tailscale.
+- **Serving.** KEDA keeps one or two vLLM replicas, scaling on the requests they run; Karpenter launches a g6 node for each. At start, an init container copies the weights from S3 to the node's NVMe, through the VPC's S3 endpoint rather than the NAT gateway. Clients reach vLLM through its Service, which balances connections, or through the llm-d router, which picks a replica for each request by prompt prefix and load. The EKS API has no public endpoint: kubectl reaches it over Tailscale.
 - **Cost.** OpenCost supplies the GPU node's price per hour and vLLM the tokens it generates, so the **vLLM serving** Grafana dashboard prices every token as it's served: node price per hour / output tokens per hour × 1,000,000.
 
 ![The vLLM serving Grafana dashboard after the SLO alert test: availability 92%, the error budget spent, and three alerts fired](docs/images/slo-error-budget.jpg)
@@ -154,7 +158,7 @@ Changes are written with an AI coding agent (Claude Code) under one rule: the ag
 | --- | --- |
 | `infra/bootstrap/` | Terraform applied once: GitHub OIDC, the plan-only CI role, budgets, the model bucket, the ECR repository, empty secrets |
 | `infra/cluster/` | Terraform per session: VPC, private EKS, the Tailscale router, IAM for Karpenter, External Secrets and serving |
-| `platform/` | Everything in the cluster, synced by Argo CD: NodePools, KEDA, monitoring, SLO alerts, dashboards, OpenCost |
+| `platform/` | Everything in the cluster, synced by Argo CD: NodePools, KEDA, monitoring, SLO alerts, dashboards, OpenCost, the llm-d router |
 | `serving/` | vLLM (`vllm/`, synced by Argo CD) and one-off jobs applied by hand (`jobs/`): model sync, image copy, benchmarks |
 | `bench/` | Benchmark scripts and every result, as CSV |
 | `docs/` | Write-ups and the runbook |
@@ -170,11 +174,12 @@ Changes are written with an AI coding agent (Claude Code) under one rule: the ag
 - [`docs/autoscaling.md`](docs/autoscaling.md): KEDA under a burst, and scale to zero
 - [`docs/slo.md`](docs/slo.md): the SLOs, the error budget and the alerts
 - [`docs/sglang.md`](docs/sglang.md): SGLang against vLLM on the same node
+- [`docs/router.md`](docs/router.md): the llm-d router against a plain Service, across two replicas
 - [`docs/runbook.md`](docs/runbook.md): what to do when it breaks
 
 ## Not covered
 
-Spot GPUs were priced, not run: AWS declined this account's spot quota for G instances. Out of scope: KServe, a service mesh, multi-GPU serving, fine-tuning, and a prefix-aware router (llm-d).
+Spot GPUs were priced, not run: AWS declined this account's spot quota for G instances. Out of scope: KServe, a service mesh, multi-GPU serving (including llm-d's prefill/decode disaggregation) and fine-tuning.
 
 ## License
 

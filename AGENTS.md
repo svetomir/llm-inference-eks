@@ -4,7 +4,7 @@ A production-style LLM serving stack on AWS EKS (vLLM, Karpenter, KEDA, Promethe
 
 ## Status
 
-The llm-d router stretch is in progress (branch `llm-d-router`, from 2026-12-09). The llm-d router v1.1.0 runs in standalone mode, its Endpoint Picker and Envoy in one pod with no Gateway API, InferencePool or mesh (`platform/apps/templates/serving-router.yaml`, Argo CD app `serving-router`). One session compares it with the plain `vllm` Service across two replicas on the same two nodes, on the random workload and on the new `--workload multi-prefix` with 8 and 128 prompt prefixes, then reruns the failure test behind it. Session-only on the branch, undone before merge: KEDA's `minReplicaCount` at 2 (not the pause annotation, which Argo CD reports as Suspended, stopping the root app's sync waves). Method in `docs/router.md`.
+The llm-d router stretch is done (2026-12-10, branch `llm-d-router`, `docs/router.md`), so both stretches are. The llm-d router v1.1.0 runs in standalone mode, its Endpoint Picker and Envoy in one pod with no Gateway API, InferencePool or mesh (`platform/apps/templates/serving-router.yaml`, Argo CD app `serving-router`), as a second way in beside the `vllm` Service. Across two replicas on the same two nodes, with 128 prompt prefixes (`--workload multi-prefix --prefixes 128`), it fit 30% more load within the SLO than the Service at 23% less per token ($0.364 against $0.473 per 1M), and 43% at $0.332 with its prefix index sized for the text (`lruCapacityPerServer: 4096`, kept). With no shared prefix, or 8, both reached the same limit. Behind it, a replacement replica got half the traffic as soon as it was ready. Its defaults didn't fit: the affinity threshold, prefill speed, TTFT penalty and index size all come from measurements. A session holds two replicas with KEDA's `minReplicaCount: 2` on its branch (`serving/README.md`, "Router"), not the pause annotation, which Argo CD reports as Suspended, stopping the root app's sync waves.
 
 The SGLang stretch is done (2026-12-09, branch `sglang`, `docs/sglang.md`). On the same GPU node, SGLang v1.0.0 with mixed chunked prefill (`--enable-mixed-chunk`) ties vLLM: $0.253 per 1M output tokens within the SLO at 3.45 requests/s, and GSM8K within chance. With its defaults it fell one rate step short ($0.257 at 3.39), because each arriving request's prefill ran as a step of its own and paused decoding. SGLang stays in `serving/sglang/` (Argo CD app `serving-sglang`) at 0 replicas; a comparison session swaps it onto vLLM's node (`serving/README.md`).
 
@@ -91,7 +91,7 @@ This repo is public.
 Out of scope unless asked: KServe, a service mesh, multi-GPU serving and fine-tuning. Two optional weekend 4 stretches, and nothing else from them before then:
 
 - SGLang: the same benchmark against a second engine. Done (`docs/sglang.md`).
-- llm-d router: its prefix-aware Endpoint Picker in standalone mode, compared with a plain Service across two vLLM replicas. Only the router; llm-d's prefill/decode disaggregation and expert parallelism need more GPUs than this project runs.
+- llm-d router: its prefix-aware Endpoint Picker in standalone mode, compared with a plain Service across two vLLM replicas. Only the router; llm-d's prefill/decode disaggregation and expert parallelism need more GPUs than this project runs. Done (`docs/router.md`).
 
 ## Roadmap
 
