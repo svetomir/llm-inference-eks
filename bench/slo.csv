@@ -155,3 +155,8 @@ timestamp_utc,config,model,instance_type,capacity_type,usd_per_hour,rate_per_s,r
 2026-12-10T15:04:05Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,3.25,390,299,0,1398,76544,89.4,856.5,507,1085,53.6,78.1,True,0.522
 2026-12-10T15:06:47Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,3.5,420,315,0,1398,80640,92.8,869.1,520,1293,59.7,79.5,True,0.514
 2026-12-10T15:11:21Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,3.75,450,325,0,1398,83200,88.1,944.5,549,1246,74.6,94.9,True,0.473
+2026-12-10T15:29:10Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,3.0,360,275,0,1398,70400,79.6,884.2,249,757,44.5,59.4,True,0.506
+2026-12-10T15:31:42Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,4.0,480,352,0,1398,90112,83.3,1081.8,266,776,54.4,64.2,True,0.413
+2026-12-10T15:34:28Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,5.0,600,465,0,1398,119040,97.0,1227.6,360,779,72.3,93.3,True,0.364
+2026-12-10T15:37:15Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,5.5,660,491,0,1398,125696,93.3,1346.6,454,1131,88.5,143.0,True,0.332
+2026-12-10T15:40:05Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,2x g6.xlarge,on-demand,1.6095986953201296,6.0,720,544,0,1398,139264,92.2,1511.3,560,1119,133.0,176.0,False,0.296

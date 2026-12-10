@@ -54,3 +54,8 @@ timestamp_utc,config,model,test,level,delivered_per_s,replicas,requests_by_repli
 2026-12-10T15:04:35Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,slo,3.25,3.345,2,212|178,0.544,545220,237440,0.435,0.422|0.451
 2026-12-10T15:07:17Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,slo,3.5,3.394,2,225|195,0.536,587160,262080,0.446,0.433|0.461
 2026-12-10T15:11:51Z,awq-kv-fp8-x2-service@multi-prefix-128,qwen3-8b-awq,slo,3.75,3.689,2,227|223,0.504,629100,274560,0.436,0.463|0.410
+2026-12-10T15:29:40Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,slo,3.0,3.455,2,167|193,0.536,503280,284160,0.565,0.539|0.587
+2026-12-10T15:32:12Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,slo,4.0,4.226,2,246|234,0.512,671040,427584,0.637,0.646|0.628
+2026-12-10T15:34:58Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,slo,5.0,4.794,2,303|297,0.505,838800,541504,0.646,0.655|0.636
+2026-12-10T15:37:45Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,slo,5.5,5.263,2,325|335,0.508,922680,588928,0.638,0.628|0.648
+2026-12-10T15:40:35Z,awq-kv-fp8-x2-router-lru4096@multi-prefix-128,qwen3-8b-awq,slo,6.0,5.9,2,369|351,0.512,1006560,649984,0.646,0.657|0.634

@@ -12,6 +12,12 @@ spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
   template:
+    metadata:
+      # Karpenter mustn't remove the node while the job runs: the log, and the rows
+      # in it, go with the node (one router run lost on 2026-12-10). A spot
+      # interruption still can; save the log as soon as the job ends.
+      annotations:
+        karpenter.sh/do-not-disrupt: "true"
     spec:
       restartPolicy: Never
       nodeSelector:
